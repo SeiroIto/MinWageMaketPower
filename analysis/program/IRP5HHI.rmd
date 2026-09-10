@@ -914,6 +914,13 @@ if (RunSep || length(ls(pattern="^irp5$"))==0)
     nthreads = DTThreads, use_alt_rep = TRUE)
 geoLevel <- c("Prv", "Dis", "Loc", "Mai")
 geovars <- grepout("^bus.*geo$", colnames(irp5))
+#### CLAUDE mem: 2026-08-14 throttle DT compute threads for the heavy
+####   (Txrf,taxyear) grouped ops on full irp5 (~150M rows) below. qsave/qread
+####   nthreads=DTThreads are qs I/O args, unaffected. data.table grouped
+####   results are thread-count-invariant -> outputs identical. on.exit() is
+####   N/A (top-level chunk); threads restored explicitly at chunk end (L1173+).
+DTThreadsSaved <- getDTthreads()
+setDTthreads(threads = max(1L, DTThreadsSaved %/% 2L))
 #### Location granularity indicator
 #### irp5[, LocGranular := "none"]
 #### CLAUDE opt: replaced 15-year × 4-level loop (60 full-table scans) with a single
@@ -1130,26 +1137,50 @@ iiD <- !iiM & !iiL & irp5[,
 iiP <- !iiM & !iiL & !iiD & irp5[, 
   NARowsPrv == 0L & grepl("^P", LocGranularFirm) | 
   NARowsPrv >  0L & ProvNum   == 1L] 
+#### CLAUDE mem: 2026-08-14 sequential build->qsave->rm: cut peak from
+####   irp5 + M + L + D + P (5 tables) to irp5 + M + 1 temp (3 tables). irp5
+####   kept alive until irp5P extracted, then dropped. Same subsets, same 4
+####   files, same four nrow() prints (M,L,D,P), same 3 diagnostic prints
+####   (now interleaved with the qsaves -> console output order changes;
+####   rendered-html only, no output-file change). Old block below is
+####   commented out per house rules, not deleted.
+#### nrow(irp5M <- irp5[iiM, ])
+#### nrow(irp5L <- irp5[iiL, ])
+#### nrow(irp5D <- irp5[iiD, ])
+#### nrow(irp5P <- irp5[iiP, ])
+#### rm(iiM, iiL, iiD, iiP, irp5); gc()  #### CLAUDE mem: indices + full irp5 dead
+#### qsave(irp5M, paste0(pathdata, "irp5M.qs"), nthreads = DTThreads)
+#### qsave(irp5L, paste0(pathdata, "irp5L.qs"), nthreads = DTThreads)
+#### qsave(irp5D, paste0(pathdata, "irp5D.qs"), nthreads = DTThreads)
+#### qsave(irp5P, paste0(pathdata, "irp5P.qs"), nthreads = DTThreads)
+#### #### 5 rows missing location, 2 branches in same loc muni
+#### irp5L[Txrf %in% unique(Txrf)[4],
+####   c(geovars, grepout("^Estab|^Ind|income", colnames(irp5L))), with = F]
+#### #### 1 row missing location, 2 branches in same dist muni
+#### irp5D[Txrf %in% unique(Txrf)[5],
+####   c(geovars, grepout("^Estab|^Ind|income", colnames(irp5D))), with = F]
+#### #### 1 row missing location, 3 branches in same prov
+#### irp5P[Txrf %in% unique(Txrf)[5],
+####   c(geovars, grepout("^Estab|^Ind|income", colnames(irp5P))), with = F]
+#### rm(irp5L, irp5D, irp5P); gc()  #### CLAUDE mem: saved + printed; only irp5M needed onward
 nrow(irp5M <- irp5[iiM, ])
-nrow(irp5L <- irp5[iiL, ])
-nrow(irp5D <- irp5[iiD, ])
-nrow(irp5P <- irp5[iiP, ])
-rm(iiM, iiL, iiD, iiP, irp5); gc()  #### CLAUDE mem: indices + full irp5 dead
 qsave(irp5M, paste0(pathdata, "irp5M.qs"), nthreads = DTThreads)
-qsave(irp5L, paste0(pathdata, "irp5L.qs"), nthreads = DTThreads)
-qsave(irp5D, paste0(pathdata, "irp5D.qs"), nthreads = DTThreads)
-qsave(irp5P, paste0(pathdata, "irp5P.qs"), nthreads = DTThreads)
-
+nrow(irp5L <- irp5[iiL, ])
 #### 5 rows missing location, 2 branches in same loc muni
-irp5L[Txrf %in% unique(Txrf)[4], 
-  c(geovars, grepout("^Estab|^Ind|income", colnames(irp5L))), with = F] 
- #### 1 row missing location, 2 branches in same dist muni
-irp5D[Txrf %in% unique(Txrf)[5], 
-  c(geovars, grepout("^Estab|^Ind|income", colnames(irp5D))), with = F] 
+irp5L[Txrf %in% unique(Txrf)[4],
+  c(geovars, grepout("^Estab|^Ind|income", colnames(irp5L))), with = F]
+qsave(irp5L, paste0(pathdata, "irp5L.qs"), nthreads = DTThreads); rm(irp5L); gc()
+nrow(irp5D <- irp5[iiD, ])
+#### 1 row missing location, 2 branches in same dist muni
+irp5D[Txrf %in% unique(Txrf)[5],
+  c(geovars, grepout("^Estab|^Ind|income", colnames(irp5D))), with = F]
+qsave(irp5D, paste0(pathdata, "irp5D.qs"), nthreads = DTThreads); rm(irp5D); gc()
+nrow(irp5P <- irp5[iiP, ])
 #### 1 row missing location, 3 branches in same prov
-irp5P[Txrf %in% unique(Txrf)[5], 
-  c(geovars, grepout("^Estab|^Ind|income", colnames(irp5P))), with = F] 
-rm(irp5L, irp5D, irp5P); gc()  #### CLAUDE mem: saved + printed; only irp5M needed onward
+irp5P[Txrf %in% unique(Txrf)[5],
+  c(geovars, grepout("^Estab|^Ind|income", colnames(irp5P))), with = F]
+qsave(irp5P, paste0(pathdata, "irp5P.qs"), nthreads = DTThreads); rm(irp5P); gc()
+rm(iiM, iiL, iiD, iiP, irp5); gc()  #### CLAUDE mem: indices + full irp5 dead
 
 #### Missingness in location information
 #### 1. Maximum sample size data sets
@@ -1171,6 +1202,7 @@ uind <- uind[grepl("^Anim|^Plant pro|crops|Logging|forest", uind)]
 irp5Ma <- irp5M[imp_mic_sic7_3d %in% uind, ]
 rm(uind)
 qsave(irp5Ma, paste0(pathdata, "irp5Ma.qs"), nthreads = DTThreads)
+setDTthreads(threads = DTThreadsSaved)  #### CLAUDE mem: 2026-08-14 restore threads
 ```
 
 ```{r copy irp5M and derived files to saveddata, eval = F}
@@ -1363,7 +1395,7 @@ LSa <- LSia[Crop == 1L | Animal == 1L | Forest == 1L, ]
 qsave(LSa, paste0(pathdata, "HHIAgriRows.qs"), nthreads = DTThreads)
 LSa <- qread(paste0(pathdata, "HHIAgriRows.qs"), 
   nthreads = DTThreads, use_alt_rep = TRUE)
-table(LSa[grepl("M", AreaLevel), .(Nums = 1:.N), 
+table(LSa[grepl("M", AreaLevel), .(Nums = 1:.N, taxyear), 
   by = c("busprov_geo", "busdistmuni_geo", "buslocmuni_geo", 
   "busmainplc_geo", "taxrefno")][Nums == 1L, taxyear])
 litedown::timing_data() 

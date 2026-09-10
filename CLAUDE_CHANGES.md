@@ -455,6 +455,18 @@ Before
 After
 :   drop_old <- unique(ipyr[taxrefno %in% names(tb)[tb > ii] & uid %in% old_uidset, ...]) — now both keyed on ii (source of truth IRP5Condense.rmd L1038 `ii <- 10`).
 
+## Session 24 Slate Vireo | 2026-08-14
+
+IRP5HHI-RAM-stage2 — IRP5HHI.rmd:1149-1183 | perf | Discovered: 2026-08-14 | Verified: static-only, server run pending
+* Issue: four subsets built then saved (irp5+M+L+D+P coexist; rm(irp5) before the qsaves) → peak 5 large tables.
+* After: sequential build→qsave→rm per subset (irp5 kept until irp5P extracted; irp5M kept for irp5Ma/hhi).
+* Effect: peak 5→3 large tables; identical subsets/files/four nrow() prints; 3 diagnostics interleaved with qsaves (console order only); orig block commented out.
+
+IRP5HHI-DTthreads — IRP5HHI.rmd:917-923,1205 | perf | Discovered: 2026-08-14 | Verified: static (thread-invariant)
+* Issue: full-irp5 by=.(Txrf,taxyear) ops ran at full DT threads (transient per-group copies).
+* After: DTThreadsSaved<-getDTthreads(); setDTthreads(max(1L,DTThreadsSaved%/%2L)) before; explicit setDTthreads(DTThreadsSaved) restore at chunk end.
+* Effect: fewer threads → fewer transient copies → lower peak RAM; grouped results thread-count-invariant → outputs identical.
+
 # Sandbox
 
 <!-- Sign-off promotes entries here to the canonical session block above; append-only. -->

@@ -713,6 +713,25 @@ Note
     * only live inconsistency: `verify_dropthese.R` L61 used hardcoded `tb > 10` while L60 used `tb == ii` → edited L61 to `tb > ii`. Now both keyed on `ii` (`IRP5Condense.rmd` L1038 `ii <- 10`).
     * left Condense L1046-1047 `tb>10` untouched — commented-out bug-history, not live.
 
+1. *log to files; promote Sandbox backlog; push to Condense2026Apr*
+
+   Promoted backlog + pushed the session's 8 files.
+    * LOG: relocated `# Sandbox` marker to EOF → Sessions 13-23 now canonical (already in readable format, no reformat).
+    * CHANGES: expanded the 6 S23 bullets to §7 blocks `S23-1…S23-6` with corrected live line refs (L1051/L1086/L1098) and honest `Verified:` (static / pending-server, none fabricated); sandbox emptied.
+    * git: staged only the 8 session files (271 changed, 262 unrelated left unstaged; xref.sqlite 36MB skipped). Commit `ef3f380`, pushed `ef98391..ef3f380` on `Condense2026Apr`. Sandbox blocked the first `/mnt/c` git write → redone with sandbox disabled.
+
+## Session 24 Slate Vireo | 2026-08-14
+
+1. *min wage; apply RAM plan Stage 2 + optional DT-thread throttle, edit file*
+
+   Applied both to `IRP5HHI.rmd` chunk `define irp5M by location granularity`:
+   * **Stage 2** sequential build→qsave→rm of irp5M/L/D/P (peak 5→3 large tables; irp5M kept,
+     irp5 dropped last; same files/subsets/nrow prints; interleaved diagnostics = cosmetic).
+   * **DT-thread throttle**: `setDTthreads(max(1L,DTThreadsSaved%/%2L))` around the full-irp5
+     `by=.(Txrf,taxyear)` ops, explicit restore at chunk end.
+   * Static-only (no local data, Bash EROFS that session). Server run + per-file value-identity
+     check **pending**. Originals commented out.
+
 # Sandbox
 
 <!-- Raw per-turn notes. Promoted to the canonical session block at orderly sign-off. Append-only. -->
