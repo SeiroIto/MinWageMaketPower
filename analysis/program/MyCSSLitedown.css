@@ -54,5 +54,8 @@ table {
   float: right;
   margin-right: -180px
 }
+/* pencil memo box: ::: {.pencil} ... ::: */
+.pencil { border-left: 4px solid #447099; background: #f3f6fb; padding: .6em 1em; margin: 1em 0; }
+.pencil::before { content: "\270F\FE0F  Memo"; display: block; font-weight: bold; margin-bottom: .3em; }
 
 

@@ -4,7 +4,7 @@ date: "`{r} format(Sys.time(), "%Y-%b-%d %R")`"
 output: 
   litedown::html_format:
     meta:
-      css: ["MyCSS.css", "@default", "@tabsets", "@copy-button", "@callout"]
+      css: ["MyCSSLitedown.css", "@default", "@tabsets", "@copy-button", "@callout"]
       js: ["@sidenotes", "@appendix", "@tabsets", "@copy-button", "@callout"]
     options:
       toc: true

@@ -7,7 +7,7 @@ output:
       css: ["MyCSS.css", "@default", "@tabsets", "@copy-button"]
       js: ["@sidenotes", "@appendix", "@tabsets", "@copy-button"]
 #### output: html_document
-#### path <- "W:/epguest/seiro_ito/"; RunSep <- F; litedown::fuse(paste0(path, "outfiles/2026 01 23/IRP5Condense2.rmd"))
+#### path <- "W:/epguest/seiro_ito/"; RunSep <- F; litedown::fuse(paste0(path, "infiles/2026 08 11/IRP5Condense.rmd"))
 ---
 
 <!-- IRP5Condense2.rmd: speed refactor of IRP5Condense.rmd (2026-07-13, Session
@@ -261,9 +261,7 @@ irp09[UID %in% UID[grepl("^A$", natureofperson)],
   NatureOfPer := "A"]
 irp09[num == 1L & grepl("A", NatureOfPer), 
   .(JobTotal = sum(Num, na.rm = T))]
-####    JobTotal
-####       <int>
-####     1381105
+
 irp10 <- qread(paste0(pathdata, "irp510.qs"), nthreads = DTThreads,
   use_alt_rep = TRUE)
 irp10[, c("Num", "num") := list(.N, 1:.N), 
@@ -272,9 +270,7 @@ irp10[UID %in% UID[grepl("^A$", natureofperson)],
   NatureOfPer := "A"]
 irp10[num == 1L & grepl("A", NatureOfPer), 
   .(JobTotal = sum(Num, na.rm = T))]
-####    JobTotal
-####       <int>
-####    12303557
+
 irp14 <- qread(paste0(pathdata, "irp514.qs"), nthreads = DTThreads,
   use_alt_rep = TRUE)
 irp14[, c("Num", "num") := list(.N, 1:.N), 
@@ -283,9 +279,7 @@ irp14[UID %in% UID[grepl("^A$", natureofperson)],
   NatureOfPer := "A"]
 irp14[num == 1L & grepl("A", NatureOfPer), 
   .(JobTotal = sum(Num, na.rm = T))]
-####    JobTotal
-####       <int>
-####    12303557
+
 #### irp5a <- qread(paste0(pathdata, "irp5a.qs"), nthreads = DTThreads)
 #### irp5a[, c("Num", "num") := list(.N, 1:.N), 
 ####   by = c(geovars, "taxrefno", "taxyear")]
@@ -293,42 +287,10 @@ irp14[num == 1L & grepl("A", NatureOfPer),
 #### irp5a[num == 1L & grepl("A", NatureOfPer), 
 ####   .(JobTotal = sum(Num, na.rm = T)), by = taxyear]
 #### #### Looks fine in irp5a!
-#### ####    taxyear JobTotal
-#### ####       <int>    <int>
-#### ####  1:    2008   193888
-#### ####  2:    2009   233919
-#### ####  3:    2010   251261
-#### ####  4:    2011   326655
-#### ####  5:    2012   379034
-#### ####  6:    2013   420265
-#### ####  7:    2014   407802
-#### ####  8:    2015   461713
-#### ####  9:    2016   494848
-#### #### 10:    2017   513754
-#### #### 11:    2018   531506
-#### #### 12:    2019   559162
-#### #### 13:    2020   569491
-#### #### 14:    2021   652310
-#### #### 15:    2022   566829
+
 #### irp5a[, .(total = sum(busmainplc_geo != "")), by = taxyear]
 #### #### Looks horrible once conditioning on location info in irp5a!
-#### ####     taxyear  total
-#### ####       <int>  <int>
-#### ####  1:    2008   4338
-#### ####  2:    2009   4357
-#### ####  3:    2010 164006
-#### ####  4:    2011   6085
-#### ####  5:    2012 230056
-#### ####  6:    2013 396541
-#### ####  7:    2014 405210
-#### ####  8:    2015 457141
-#### ####  9:    2016 490655
-#### #### 10:    2017 512344
-#### #### 11:    2018 529679
-#### #### 12:    2019 556736
-#### #### 13:    2020 565447
-#### #### 14:    2021 646384
-#### #### 15:    2022 561929
+
 ```
 
 ```{r correcting information of IRP panel}
@@ -353,29 +315,10 @@ irp5pnl[, num := 1:.N, by = c(geovars, "taxrefno", "taxyear")]
 irp5pnl[num == 1L & grepl("A", NatureOfPer), 
   .(JobTotal = sum(Num, na.rm = T)), by = taxyear]
 #### Looks fine in irp5pnl!
-####     taxyear JobTotal
-####       <int>    <int>
-####  1:    2008 12323161
-####  2:    2009 12083707
-####  3:    2010 12135165
-####  4:    2011 13034038
-####  5:    2012 13496238
-####  6:    2013 13930394
-####  7:    2014 14188697
-####  8:    2015 15586123
-####  9:    2016 15240490
-#### 10:    2017 15267221
-#### 11:    2018 15566584
-#### 12:    2019 15635489
-#### 13:    2020 15654027
-#### 14:    2021 13989801
-#### 15:    2022 13930391
+
 ####  addmargins(table(irp5pnl[is.na(uid) | is.na(UID), .(uid=is.na(uid), UID=is.na(UID))]))
 ####        UID
-#### uid         FALSE      TRUE       Sum
-####   FALSE         0   4409392   4409392
-####   TRUE  199028655         0 199028655
-####   Sum   199028655   4409392 203438047
+
 #### #### So sub
 irp5pnl[ is.na(uid) & !is.na(UID), uid := UID]
 irp5pnl[!is.na(uid) &  is.na(UID), UID := uid]
@@ -772,36 +715,18 @@ irp5gi[, TrueTaxYear := taxyear]
 #### Correct: DateEnd (periodemployedto)
 ####   Wrong: taxyear (for revision entries that are filed in later years)
 #### Examples: DateEnd
-####             taxyear,  year() month()>=3
-####   Jan 2014:  2014  ,   2014      0      ==> 2014+0 = 2014
-####   Mar 2014:  2015  ,   2014      1      ==> 2014+1 = 2015
-####   Dec 2014:  2015  ,   2014      1      ==> 2014+1 = 2015
-####   Feb 2015:  2015  ,   2015      0      ==> 2015+0 = 2015
+
 #### Entries of earlier jobs: DateStart < TYStart & DateEnd < TYEnd
 irp5gi[DateStart < TYStart & DateEnd < TYEnd & (taxyear - year(DateStart) <= 5),
 ####   TrueTaxYear := year(DateStart)] ## wrong: DateStart can be years
 ####   before the filing year for long-tenured employees (see note above)
   TrueTaxYear := year(DateEnd) + as.integer(month(DateEnd) >= 3)]
 apply(table(irp5gi[TrueTaxYear != taxyear, .(TrueTaxYear, taxyear)]), 1, sum)
-####    2003    2004    2005    2006    2007    2008    2009    2010    2011    2012 
-####     376    1370    5448   16307   56706   65947 1219105 1205674 1541903 1483088 
-####    2013    2014    2015    2016    2017    2018    2019    2020    2021 
-#### 1482391 1356213 1427595 1561429 1599350 1437092 1496579 1436222 1173744 
-#### Total is  18566539
-####  TrueTaxYear taxyear
-####         2010    2010
-####         2011    2011 * drop this
-####         2011    2012 * taxyear := TrueTaxYear
-####         2012    2012
-####         2013    2013
+
+
 #### TrueTaxYear[TrueTaxYear != taxyear] == 2011 is year that needs to be dropped
 #### taxyear == TrueTaxYear[TrueTaxYear != taxyear] is flagged as DropThisForRev
-####  TrueTaxYear taxyear
-####         2010    2010
-####         2011    2011 ** drop this 1
-####         2011    2012 *  taxyear := TrueTaxYear
-####         2012    2012 ** drop this 2
-####         2012    2013 *  taxyear := TrueTaxYear
+
 #### TrueTaxYear[TrueTaxYear != taxyear] == 2011, 2012 
 ####   taxyear %in% TrueTaxYear[TrueTaxYear != taxyear] & TrueTaxYear != taxyear 
 #### is flagged as DropThisForRev
@@ -1057,7 +982,7 @@ dropthese[, .(busprov_geo, busmainplc_geo, Corp, UInd,
 table(dropthese[, .(UInd, Corp)])
 table(dropthese[, UInd])
 ####      CCCCCCCC CCCCCCCCCCCCC 
-####           191          2341 
+
 #### CLAUDE tpo:
 #### qsave(dropthese,
 ####   paste0(pathdata, "DroppedTheseRepetetiveIDs.qs"), nthreads = DTThreads,
@@ -1072,9 +997,7 @@ addmargins(table(irp5gir[, .(natureof = grepl("A", natureofperson, fixed = TRUE)
   NatureOf = grepl("A", NatureOfPer, fixed = TRUE))]))
 ####         NatureOf
 #### natureof      TRUE       Sum
-####    FALSE  42731611  42731611  * 42M saved!!!
-####    TRUE  132692587 132692587
-####    Sum   175424198 175424198
+
 #### CLAUDE eff: 2026-07-13 NatureOfPer is only "A"/"ZZ" by construction;
 ####   plain equality beats grepl over 175M rows.
 irp5gir <- irp5gir[NatureOfPer == "A", ]

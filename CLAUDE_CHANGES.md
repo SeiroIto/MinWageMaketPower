@@ -470,3 +470,26 @@ IRP5HHI-DTthreads — IRP5HHI.rmd:917-923,1205 | perf | Discovered: 2026-08-14 |
 # Sandbox
 
 <!-- Sign-off promotes entries here to the canonical session block above; append-only. -->
+* analysis/program/Gyakubiki.qmd | (new) | user request: reverse-lookup of analysis variables | 2026-11-10 10:31
+* analysis/program/MyCSS.css | git mv -> MyCSSLitedown.css (+ .pencil rule at end) | litedown-only CSS breaks Quarto pages
+* analysis/program/{IRP5Condense_,IRP5HHI__,IRP5Impacts,IRP5Impacts_P,ReadMe,TestRMD}.rmd:7 | "MyCSS.css" -> "MyCSSLitedown.css" | follow rename; 5 files pending (auto-mode denied): IRP5Condense, IRP5HHI, IRP5HHI_, IRP5ImpactsTest, IRP5MergeData
+* analysis/program/Gyakubiki.qmd:10 | + css: "C:/seiro/docs/seiro.css" | pencil box
+* C:/seiro/docs/seiro.css:128-130 | + .pencil rule | pencil memo box
+* analysis/program/{IRP5Condense,IRP5HHI,IRP5HHI_,IRP5ImpactsTest,IRP5MergeData}.rmd:7 | "MyCSS.css" -> "MyCSSLitedown.css" | done by user via sed; all 11 now updated
+* /mnt/c/seiro/docs/seiro.css:130 | content "... Memo" -> "... Definition" | user choice 2026-11-11
+* analysis/program/Gyakubiki.qmd:26-37 | caption line + plain r block (8 reflowed lines) -> {.r filename=... .numberLines startFrom=344} with source lines 344-350 verbatim | editor-style title + line numbers
+* analysis/program/Gyakubiki.qmd:26 | filename="IRP5HHI.rmd · chunk: ..." -> "IRP5HHI.rmd; chunk: ..." | easy-to-type separator
+* /mnt/c/seiro/docs/seiro.css:129 | .pencil border-left 4px #447099 -> removed, + border-radius var(--quarto-border-radius) | user style request
+* /mnt/c/seiro/docs/seiro.css:131 | (none) -> code-with-filename-file, div.sourceCode, pre { border-radius: 0 } | square code blocks, global
+* analysis/program/Gyakubiki.qmd:70-79 | caption + r block with # L223/L227/L228 markers -> {.r filename=... .numberLines lines="223,227-228"} | editor-style numbers
+* analysis/program/Gyakubiki.qmd:86-100 | Object,Line (L-prefixed) widths .14,.2 -> Line (no L),Object widths .2,.14 | user request
+* analysis/program/Gyakubiki.qmd:end | (none) -> html script: data-lines -> counterSet per line | non-contiguous numbering
+* /mnt/c/seiro/docs/seiro.css:132 | (none) -> pre.numberSource code > span { padding-left:4em; text-indent:-4em } | wrapped numbered lines ran under numbers
+* analysis/program/Gyakubiki.qmd:11 | (none) -> reference-location: margin | footnote as margin note
+* analysis/program/Gyakubiki.qmd:107-181 | (none) -> sections IncomeMonth, SubMW (pencil def, numbered source lines, notes, trace tables) | user request
+* analysis/program/Gyakubiki.qmd:150-176 | (none) -> ## Issues: difftime unit (IRP5HHI 211-212), pre-March DateStart (211, 222) | user request
+* analysis/program/Gyakubiki.qmd:180-186 | (none) -> Issue 3: no seasonal/permanent distinction; period fields dropped from RawCols | user request
+* analysis/program/Gyakubiki.qmd:189-266 | (none) -> ### Marlies's Stata code (ReadCITIRP5Data 375-420) + ### part C comparison table (simulated) | user request
+* analysis/program/Gyakubiki.qmd:241-266 | part C monospace block + 9 bullets -> tinytable chunks tbl-marlies-steps (Stata lines -> what it does) + tbl-partc-simulated (Column/Meaning/Value) | user: tables always tinytable, def-like no bullets
+* analysis/program/Gyakubiki.qmd:193-196 | "annual or half annual"/"number of weeks"/month_worked = from - to/no x2 -> pay periods per year/same unit/months_worked = to - from (year-month)/denominator x2 if 26 | wrong vs Stata 387-407 + SARS 3200/3210
+* analysis/program/Gyakubiki.qmd:330-395 | (absent) -> sections DateStart/DateEnd, Txrf, UID + tbl-dates-trace | user approved trace additions

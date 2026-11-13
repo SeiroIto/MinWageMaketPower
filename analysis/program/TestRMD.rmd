@@ -4,7 +4,7 @@ date: "`{r} format(Sys.time(), "%Y %b %d %R")`"
 output: 
   litedown::html_format:
     meta:
-      css: ["MyCSS.css", "@default", "@tabsets", "@copy-button"]
+      css: ["MyCSSLitedown.css", "@default", "@tabsets", "@copy-button"]
       js: ["@sidenotes", "@appendix", "@tabsets", "@copy-button"]
 #### path <- "W:/epguest/seiro_ito/"; litedown::fuse(paste0(path, "outfiles/2026 01 21/TestRMD.rmd"))
 #### setwd("c:/data/MinWageMarketPower/analysis/program/"); litedown::fuse("TestRMD.rmd")

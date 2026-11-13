@@ -1,0 +1,290 @@
+---
+title: "Compute establishment level worker aggregates"
+date: "`{r} format(Sys.time(), "%Y %m %d %R")`"
+output: 
+  litedown::html_format:
+    meta:
+      css: ["@default", "assets/MyCSSLitedown.css", "@tabsets", "@copy-button"]
+      js: ["@sidenotes", "@appendix", "@tabsets", "@copy-button"]
+####      css: ["assets/default.css", "assets/MyCSSLitedown.css", "assets/tabsets.css", "assets/copy-button.css"]
+####      js: ["assets/sidenotes.js", "@appendix", @tabsets", "assets/copy-button.js"]
+#### path <- "P:/25-02-076-firm/"; pathprogram <- paste0(path, "program/"); litedown::fuse(paste0(pathprogram, "IRP5Worker.rmd"))
+---
+
+
+# What this file does (chunk summary)
+
+1. {setup} — Load libraries, define helpers (grepout, geovars, GeoLevel)
+1. {read irp5Ma file} — Load irp5Ma.qs
+1. {create wkr data} — Loop yr 8–22: compute age, gender ratio, mean wage at establishment levels
+
+
+# Setup
+
+```{r, child='setup.Rmd', echo = F, message = F, warning = F}
+#### setup.rmd sets eval, echo, time to T
+```
+
+
+# Worker characteristics
+
+
+## IRP5
+
+
+
+```{r read irp5Ma}
+#| attr.source = '.r .line-numbers',
+library(qs2)
+library(data.table)
+if (file.exists(paste0(pathsaveddata, "irp5Ma.qs2")))
+  irp5Ma <- qs_read(paste0(pathsaveddata, "irp5Ma.qs2"), nthreads = DTThreads) else
+  irp5Ma <- qread(paste0(pathsaveddata, "irp5Ma.qs"), 
+    nthreads = DTThreads, use_alt_rep = TRUE)
+```
+
+Nonempty entries.
+
+```{r worker characterisitcs availability in irp5Ma}
+#| attr.source = '.r .line-numbers',
+irp5Ma[, Gender := factor(gender, levels = c("M", "F"))]
+NonEmpty <- function(x) {
+  if (is.character(x)||is.factor(x)) as.integer(!is.na(x) & x != "")
+  else as.integer(!is.na(x))
+}
+coln <- c("Gender", "dateofbirth", "DateBirth", "Nationality")
+N.coln <- paste0("N.", coln)
+irp5Ma[, (N.coln) := 0L]
+irp5Ma[grepl("A", irp5Ma[, natureofperson], fixed = T), 
+  (N.coln) := lapply(.SD, NonEmpty), .SDcols = coln]
+destat(irp5Ma[, N.coln, with = F])
+summary(irp5Ma[, coln, with = F])
+```
+
+```{r create iwkr worker characterisitcs irp5Ma}
+#### Worker age
+irp5Ma[, Age := taxyear - year(DateBirth)- (month(DateBirth)*100L + mday(DateBirth) > 401L)]
+irp5Ma[, .(taxyear, dateofbirth, DateBirth, Age)]
+ijbs <- irp5Ma[taxyear %between% c(2008L, 2022L), 
+  .(  N.ijbs         = .N,
+      MeanAge        = round(mean(Age, na.rm = T), 3), 
+      FemaleRatio    = round((sum(Gender %chin% "F")/.N)*100, 3),
+      ForeignerRatio = round((sum(Nationality %chin% "non-sa")/.N)*100, 3)
+    ),
+    by = idcolsTx] # idcolsTx are defined in setup.rmd
+destat(ijbs[taxyear == 2011L, .(MeanAge, FemaleRatio, ForeignerRatio)], signif = 4)
+destat(ijbs[taxyear == 2018L, .(MeanAge, FemaleRatio, ForeignerRatio)], signif = 4)
+qs_save(ijbs, paste0(pathdata, "ijbs.qs2"), nthreads = DTThreads)
+table(ijbs[,taxyear])
+```
+
+## FA
+
+```{r read faa}
+#| attr.source = '.r .line-numbers',
+library(qs2)
+library(data.table)
+FADia <- qs_read(paste0(pathsaveddata, "FAOfAgri.qs2"), nthreads = DTThreads)
+```
+
+Nonempty entries.
+
+```{r worker characterisitcs availability in faa}
+#| attr.source = '.r .line-numbers',
+NonEmpty <- function(x) {
+  if (is.character(x)||is.factor(x)) as.integer(!is.na(x) & x != "")
+  else as.integer(!is.na(x))
+}
+coln <- c("IncomeMonth", "DurMonthMarch", "DurationMonth")
+N.coln <- paste0("N.", coln)
+FADia[, (N.coln) := 0L]
+FADia[, (N.coln) := lapply(.SD, NonEmpty), .SDcols = coln]
+summary(FADia[, N.coln, with = F])
+destat(FADia[, coln, with = F])
+```
+
+```{r create fwkr worker characterisitcs FADia}
+HIncome <- 30000L
+MIncome <- 5400
+CPIJan <- c(.9158654, 1, 1.088942, 1.156250, 1.199519, 1.274038, 1.341346, 1.418269, 
+  1.480769 , 1.54519, 1.677885, 1.75, 1.819712, 1.903846, 1.963942, 2.074519, 2.216346) 
+CPIJan <- data.table(taxyear = 2008:2024, CPIJan)
+CPIJan[, deflator := CPIJan/CPIJan[1]]
+FADia <- CPIJan[FADia, on = "taxyear"]
+FADia[, HIncome := HIncome*deflator] 
+FADia[, MIncome := MIncome*deflator] 
+FADia[, `:=`(
+      HighIncomeJ = as.integer(IncomeMonth > HIncome),
+      MidIncomeJ  = as.integer(MIncome < IncomeMonth & IncomeMonth <= HIncome),
+      LowIncomeJ  = as.integer(IncomeMonth < MIncome),
+      Permanent   = as.integer(DurMonthMarch >= 6),
+      PartTime    = as.integer(DurMonthMarch <  6)
+    )]
+FADia[, HighIncomeJG := as.integer(HighIncomeJ + PartTime == 2L)]
+FADia[, HighIncomeJP := as.integer(HighIncomeJ + Permanent == 2L)]
+FADia[, MidIncomeJG  := as.integer(MidIncomeJ  + PartTime == 2L)]
+FADia[, MidIncomeJP  := as.integer(MidIncomeJ  + Permanent == 2L)]
+FADia[, LowIncomeJG  := as.integer(LowIncomeJ  + PartTime == 2L)]
+FADia[, LowIncomeJP  := as.integer(LowIncomeJ  + Permanent == 2L)]
+fjbs <- FADia[taxyear %between% c(2008L, 2022L), 
+  .(  N.fjbs            = .N,
+      MeanIncomeJMonth  = round(mean(IncomeMonth, na.rm = T), 3), 
+      HighIncomeJPRatio = round((sum(HighIncomeJP)/.N)*100, 3),
+      MidIncomeJPRatio  = round((sum(MidIncomeJP) /.N)*100, 3),
+      MidIncomeJGRatio  = round((sum(MidIncomeJG) /.N)*100, 3),
+      LowIncomeJPRatio  = round((sum(LowIncomeJP) /.N)*100, 3),
+      LowIncomeJGRatio  = round((sum(LowIncomeJG) /.N)*100, 3)
+    ),
+    by = idcolsTx]
+destat(fjbs[taxyear == 2011L, .(MeanIncomeJMonth, HighIncomeJPRatio, 
+  MidIncomeJPRatio, MidIncomeJGRatio, LowIncomeJPRatio, LowIncomeJGRatio)], signif = 4)
+destat(fjbs[taxyear == 2013L, .(MeanIncomeJMonth, HighIncomeJPRatio, 
+  MidIncomeJPRatio, MidIncomeJGRatio, LowIncomeJPRatio, LowIncomeJGRatio)], signif = 4)
+destat(fjbs[taxyear == 2018L, .(MeanIncomeJMonth, HighIncomeJPRatio, 
+  MidIncomeJPRatio, MidIncomeJGRatio, LowIncomeJPRatio, LowIncomeJGRatio)], signif = 4)
+destat(fjbs[taxyear == 2021L, .(MeanIncomeJMonth, HighIncomeJPRatio, 
+  MidIncomeJPRatio, MidIncomeJGRatio, LowIncomeJPRatio, LowIncomeJGRatio)], signif = 4)
+gc()  #### CLAUDE mem: full IRP5 unused past loop (re-read fresh later)
+qs_save(fjbs, paste0(pathdata, "fjbs.qs2"), nthreads = DTThreads)
+table(fjbs[,taxyear])
+```
+
+We see Low income gig jobs (parttime) are increasing. While low income jobs are shrinking (67% to 55%), gig job proportions are increasing from 10% (2011) to 25% (2022). 
+
+Let us compute statistics at worker level, not job level.
+
+```{r worker level incomes}
+FADia[, WkrIncomeMonth := sum(IncomeMonth, na.rm = T), by = .(taxyear, UID)]
+FADia[, `:=`(
+      HighIncome = as.integer(WkrIncomeMonth > HIncome),
+      MidIncome  = as.integer(MIncome < WkrIncomeMonth & WkrIncomeMonth <= HIncome),
+      LowIncome  = as.integer(WkrIncomeMonth < MIncome)
+    )]
+FADia[, `:=` (
+  HighIncomeG = as.integer((HighIncome + PartTime ) == 2L),
+  HighIncomeP = as.integer((HighIncome + Permanent) == 2L),
+  MidIncomeG  = as.integer((MidIncome  + PartTime ) == 2L),
+  MidIncomeP  = as.integer((MidIncome  + Permanent) == 2L),
+  LowIncomeG  = as.integer((LowIncome  + PartTime ) == 2L),
+  LowIncomeP  = as.integer((LowIncome  + Permanent) == 2L)
+)]
+fwkr <- FADia[taxyear %between% c(2008L, 2022L), 
+  .(  N.fwkr             = .N,
+      MeanWkrIncomeMonth = round(mean(WkrIncomeMonth, na.rm = T), 3), 
+      HighIncomePRatio   = round((sum(HighIncomeP)/.N)*100, 3),
+      MidIncomePRatio    = round((sum(MidIncomeP) /.N)*100, 3),
+      MidIncomeGRatio    = round((sum(MidIncomeG) /.N)*100, 3),
+      LowIncomePRatio    = round((sum(LowIncomeP) /.N)*100, 3),
+      LowIncomeGRatio    = round((sum(LowIncomeG) /.N)*100, 3)
+    ),
+    by = idcolsTx]
+destat(fwkr[taxyear == 2011L, .(MeanWkrIncomeMonth, HighIncomePRatio, 
+  MidIncomePRatio, MidIncomeGRatio, LowIncomePRatio, LowIncomeGRatio)], signif = 4)
+destat(fwkr[taxyear == 2013L, .(MeanWkrIncomeMonth, HighIncomePRatio, 
+  MidIncomePRatio, MidIncomeGRatio, LowIncomePRatio, LowIncomeGRatio)], signif = 4)
+destat(fwkr[taxyear == 2018L, .(MeanWkrIncomeMonth, HighIncomePRatio, 
+  MidIncomePRatio, MidIncomeGRatio, LowIncomePRatio, LowIncomeGRatio)], signif = 4)
+destat(fwkr[taxyear == 2021L, .(MeanWkrIncomeMonth, HighIncomePRatio, 
+  MidIncomePRatio, MidIncomeGRatio, LowIncomePRatio, LowIncomeGRatio)], signif = 4)
+qs_save(fwkr, paste0(pathdata, "fwkr.qs2"), nthreads = DTThreads)
+table(fwkr[,taxyear])
+```
+
+```{r gini}
+#### From SO
+gini <- function(x, weights = rep(1, length = length(x)), na.rm = T) {
+  isna <- is.na(x)
+  if (na.rm) {
+    x <- x[!isna]
+    weights <- weights[!isna]
+  }
+  ox <- order(x)
+  x <- x[ox]
+  weights <- weights[ox]/sum(weights)
+  p <- cumsum(weights)
+  nu <- cumsum(weights*x)
+  n <- length(nu)
+  nu <- nu/nu[n]
+  sum(nu[-1] * p[-n]) - sum(nu[-n] * p[-1])
+}
+wkru <- unique(FADia[, c(idcolsTx, "UID", "WkrIncomeMonth", "deflator"), with = F])
+wkru[, Income2007 := WkrIncomeMonth/deflator]
+wkru[, MedianIncome2007 := median(Income2007, na.rm = T), by = taxyear]
+wkru[, MeanIncome2007 := mean(Income2007, na.rm = T), by = taxyear]
+wkru[, Gini := gini(Income2007), by = taxyear]
+wkru[, N := .N, by = taxyear]
+setorder(wkru, taxyear)
+qs_save(wkru, paste0(pathdata, "wkru.qs2"), nthreads = DTThreads)
+print(unique(wkru[, .(taxyear, Gini, MeanIncome2007, MedianIncome2007, N)]), nrows = 30)
+```
+
+```{r plot gini}
+library(ggplot2)
+wkru[, per := ecdf(Income2007)(Income2007), by = taxyear]
+ginidat <- wkru[.0025 < per & per < .9975,]
+ginidat[, MedianIncome2007 := median(Income2007, na.rm = T), by = taxyear]
+ginidat[, MeanIncome2007 := mean(Income2007, na.rm = T), by = taxyear]
+ginidat[, MaxIncome2007 := max(Income2007, na.rm = T), by = taxyear]
+ginidat[, Gini := gini(Income2007), by = taxyear]
+ginidat[, N := .N, by = taxyear]
+setorder(ginidat, taxyear)
+gdat <- unique(ginidat[, .(taxyear, Gini, MeanIncome2007, MedianIncome2007, MaxIncome2007, N)])
+setnames(gdat, c("taxyear", 
+  paste0("val.", c("Gini", "MeanIncome2007", "MedianIncome2007", "MaxIncome2007", "N"))))
+gdatL <- reshape(gdat, direction = "long", idvar = "taxyear", 
+  varying = grepout("val", colnames(gdat)))
+setnames(gdatL, "time", "variables")
+gdatL[, taxyear := as.numeric(as.character(taxyear))]
+g <- ggplot(gdatL[taxyear >= 2010, ], 
+  aes(x=taxyear, y = val, group = variables, colour = variables, fill = variables))
+g <- g + geom_point() + geom_line() + facet_wrap( ~ variables, scales = "free_y")
+g <- g + theme(
+  axis.text.x        = element_text(angle = 45, vjust = 1, hjust = 1), 
+  panel.grid.minor.x = element_blank(),
+  legend.position    = "none"
+  ) + 
+  scale_color_viridis_d()
+verlinedata <- data.table(taxyear = 2013)
+g <- g + geom_vline(data = verlinedata, aes(xintercept = taxyear, colour = "green"))
+g <- g + scale_x_continuous(breaks = 2010:2022) + coord_cartesian(xlim = c(2010, 2022))
+g
+ggsave(paste0(pathresults, "gini.png")
+  , g, width = 8*2, height = 4*2, units = "cm",
+    dpi = 300)
+```
+
+```{r plot distribution}
+library(ggplot2)
+wkru[, taxyear := factor(taxyear)]
+options(scipen = 999)
+g <- ggplot(wkru[taxyear %in% c(2012, 2015, 2018, 2021), ], 
+  aes(x=Income2007, group = taxyear, colour = taxyear, fill = taxyear))
+g <- g + scale_x_log10() + geom_density(alpha = .1) + scale_color_viridis_d()
+g
+```
+
+## Merge 
+
+
+```{r create wkr worker characterisitcs irp5Ma}
+setkeyv(ijbs, idcolsTx)
+setkeyv(fjbs, idcolsTx)
+setkeyv(fwkr, idcolsTx)
+jbs <- merge(ijbs, fjbs, by = idcolsTx, all = T)
+wkr <- merge(jbs, fwkr, by = idcolsTx, all = T)
+gc()  #### CLAUDE mem: full IRP5 unused past loop (re-read fresh later)
+qs_save(wkr, paste0(pathdata, "wkr.qs2"), nthreads = DTThreads)
+table(wkr[,taxyear])
+```
+
+```{r copy wkr data to saveddata, eval = F}
+FilesToCopy <- paste0(c(
+  "wkr", "wkru"
+  ), ".qs2")
+for (ff in FilesToCopy)
+  file.copy(
+           from = paste0(pathdata,      ff)
+    ,        to = paste0(pathsaveddata, ff)
+    , overwrite = T
+  )
+```

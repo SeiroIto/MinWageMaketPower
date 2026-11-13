@@ -4,33 +4,9 @@ date: "`{r} format(Sys.time(), "%Y %m %d %R")`"
 output: 
   litedown::html_format:
     meta:
-      css: ["MyCSS.css", "@default", "@tabsets", "@copy-button"]
+      css: ["MyCSSLitedown.css", "@default", "@tabsets", "@copy-button"]
       js: ["@sidenotes", "@appendix", "@tabsets", "@copy-button"]
-#### output: html_document
-#### path <- "W:/epguest/seiro_ito/"; RunSep <- F; litedown::fuse(paste0(path, "outfiles/2026 01 23/IRP5HHI2.rmd"))
 ---
-```{css, echo=F}
-.SeiroBenign {
-  background-color: #FFEBCD;
-  padding: 0.5em; /*文字まわり（上下左右）の余白*/
-  /* border: 1px solid yellow; */
-  /* font-weight: bold; */
-}
-.SeiroLightGreen {
-  background-color: #D0F0C0; /* Tea green */
-  padding: 0.5em; /*文字まわり（上下左右）の余白*/
-  font-family: Lucida Sans;
-  /* border: 1px solid yellow; */
-  /* font-weight: bold; */
-}
-/* CLAUDE tpo: 2026-07-12 was a '####' line — not CSS; the parser folded it
-   into the selector and silently dropped this whole pre rule */
-/* Default height of a block */
-pre {
-  max-height: 700px;
-  overflow-y: auto;
-}
-```
 
 <!-- IRP5HHI2.rmd: speed refactor of IRP5HHI.rmd (2026-07-13, Session 21).
 Same pipeline, same chunk structure, same output files, value-identical.
@@ -88,35 +64,6 @@ Every change is tagged "CLAUDE eff: 2026-07-13". -->
 #### setup.rmd sets eval, echo, time to T
 ```
 
-```{r setup, eval = F, echo = F}
-library(qs); library(data.table); library(ggplot2)
-library(rmarkdown); library(fixest)
-library(knitr); library(tufte)
-library(litedown)
-litedown::reactor(
-  echo = TRUE,
-  eval = TRUE, 
-  time = TRUE
-)
-options(htmltools.dir.version = FALSE, width = 100)
-#### invalidate cache when the tufte version changes
-knitr::opts_chunk$set(
-  tidy = FALSE, cache.extra = packageVersion('tufte'), 
-  margin_references = TRUE,
-  #### remove leading hashes in html output
-  comment = "", 
-  echo = T, cache = F, eval = F,
-  class.source = "SeiroBenign", class.output = "SeiroLightGreen"
-  )
-grepout <- function(str, x)
-  # returns element of match (not numbers)
-  x[grep(str, x, perl = T)]
-table0 <- function(x) table(x, useNA = "ifany")
-GeoLevel <- c("Prv", "Dis", "Loc", "Mai")
-geovars <- c("busprov_geo", "busdistmuni_geo", 
-  "buslocmuni_geo", "busmainplc_geo")
-```
-
 
 * FA does not require location info in theory, but it does in practice
    * If the establishment ID `payereferenceno` is not corrupt, location info is not necessary
@@ -158,9 +105,64 @@ gc()
 #### irp5.qs is created in IRP5Condense.rmd
 library(qs)
 library(data.table)
-irp5 <- qread(paste0(pathsaveddata, "irp5.qs"), 
-  nthreads = DTThreads, use_alt_rep = TRUE)
+if (file.exists(paste0(pathsaveddata, "irp5.qs2")))
+  irp5 <- qs_read(paste0(pathsaveddata, "irp5.qs2"), nthreads = DTThreads) else
+  irp5 <- qread(paste0(pathsaveddata, "irp5.qs"), 
+    nthreads = DTThreads, use_alt_rep = TRUE)
 ```
+
+```{r adding Gender and Age to worker characteristics}
+#### These lines should be moved to IRP5Condense.qmd
+irp5[, Gender := factor(gender, levels = c("M", "F"))]
+irp5[, Age := taxyear - year(DateBirth)- (month(DateBirth)*100L + mday(DateBirth) > 401L)]
+```
+
+```{r checks on date difference unit}
+#### When there is a row with Date1 == Date2, R sets the unit to seconds, not days
+#### If there is such a row, the duration DateEnd-DateStart will be 1000's for other rows
+#### and ipyrc[DurationMonth > 20, DurationMonth := DurMonthMarch] where
+####   ipyrc[, DurMonthMarch := round(as.numeric((DateEnd-DateStart20yr)/30.5), 3)]
+#### so duration is from 20yr 
+UnitSec <- irp5[taxyear %between% c(2008, 2022), 
+  .(UnitIsSeconds = sum(DateStart == DateEnd, na.rm = T), rows = .N),
+  keyby = taxyear][,.(taxyear, UnitIsSeconds, rows, ratio = round(UnitIsSeconds/rows*100, 2))]
+class(irp5$DateStart)
+UnitCheck <- rbindlist(lapply(2008:2022, 
+  function(y) irp5[taxyear == y, .(taxyear = y, unit = units(DateEnd - DateStart))]))
+UnitCheck
+qs_save(UnitSec, paste0(pathdata, "UnitSec.qs2"))
+```
+
+* Given there are 1-5% of rows with DateStart == DateEnd, I will use `difftime(DateEnd, DateStart, units = "days")` to get duration in days.
+
+Anomalous entries in dates
+
+* DateStart
+    * Too early: before taxyear starting date (March 1, taxyear - 1)
+    * Too late: after taxyear ending date (Feb 28/29, taxyear) or after DateEnd
+    * Correction: DateStart20yr = March 1 of taxyear-1
+* DateEnd
+    * Too early: before taxyear starting date (March 1, taxyear - 1) or before DateStart
+    * Too late: after taxyear ending date (Feb 28/29, taxyear)
+    * Correction: DateEnd20yr = Feb 28/29 of taxyear
+* Corrected duration is saved as DurMonthMarch, original is DurationMonth
+* Issues: totalperiodsinyearofassessment, totalperiodsworked are acceting any entries
+    1. TotalPeriodsInYear: 1 = year, 12 = months, 52 = weeks, 365 = days, but there are many others
+    1. TotalPeriodsWorked: Should be a fraction (or unity), but entries are not restricted
+    1. Even these give the fraction of periods worked, like 1/2 (of 12 months) or 1/3 (of 52 weeks), there is no way to pick the fraction information or duration information if they do not coincide. So we do not use these variables.
+        * Marlies used this fraction information because she computed duration in months.
+        * We compute duration in days.
+* Issues: DurMonthMarch == 0
+    1. Resetting start and end dates separately can lead to zero duration in some entries
+        * Correction: Restore DurationMonth for 0 duration provided that DurationMonth is in (0, 12]
+    1. DurationMonth can be zero if work is only for 1 day
+        * Correction: set to 1 day
+        * In 2008, 99% of the case falls into this
+    1. Other remaining anomalies
+        * Correction: 
+            * Set to 12 if DurationMonth > 12 & a3601_income > 100K
+            * Set to 1 if DurationMonth <= 0 & a3601_income < 1K
+            * Set to 1 for DurMonthMarch == 0L
 
 ```{r fraction affected for all years}
 #| attr.source = '.r .line-numbers',
@@ -182,8 +184,12 @@ setindex(irp5, taxyear)
 RawCols <- c(
   "taxyear",
   "busprov_geo", "busdistmuni_geo", "buslocmuni_geo", "busmainplc_geo",
-  "taxrefno", "Txrf", "UID", "uid",
+  "taxrefno", "Txrf", "UID", "uid", "EstabIDTx", "EstabID",
+  "Gender", "Age", "DateBirth", 
   "DateStart", "DateEnd",
+  "totalperiodsworked", 
+  "totalperiodsinyearofassessment",
+  "periodemployedfrom", "periodemployedto",
   "a3601_income", "kerr_income", "ptrs_income"
 )
 NeededCols <- c(
@@ -196,34 +202,64 @@ NeededCols <- c(
   "JobsPerWorker",
   "FA", "FAe", "FAMP", "FAeMP"
 )
-aggsummary <- FAD <- NULL
+#### Claude eff: 2026-11-11
+CheckData <- F
+FADList <- list()
+aggsummary <- NULL
 for (yr in 8:22) {
   ipyrc <- irp5[taxyear == 2000+yr, ..RawCols]#[1:100000, ]
   #### Compute job duration and monthly income
   ####   (DateEnd-DateStart2012)/30.5
   ####   a3601_income/DurationMonth
   ipyrc[, DateStart20yr := DateStart]
-  #### If DateStart is before start of taxyear, March 1 
+  ipyrc[, DateEnd20yr := DateEnd]
+  #### Too early: If DateStart is before start of taxyear, March 1 2019 (for taxyear 2020) or
+  #### Too late : If DateStart is after start of future taxyear, March 1 2020 (for taxyear 2020)
   ####  ==> DateStart20yr = March 1 of taxyear-1
-  ipyrc[DateStart < fastPOSIXct(paste0(2000+yr-1, "/03/01")),
+  ipyrc[DateStart < fastPOSIXct(paste0(2000+yr-1, "/03/01")) |
+        DateStart >= fastPOSIXct(paste0(2000+yr, "/03/01")),
           DateStart20yr := fastPOSIXct(paste0(2000+yr-1,"/03/01"))]
+  #### Too early: If DateEnd is before the start of taxyear, March 1 2019 (for taxyear 2020) or
+  #### Too late : If DateEnd is after the end of taxyear, Feb 28 2020 (for taxyear 2020)
+  ####  ==> DateEnd20yr = Feb 28 of taxyear
+  ipyrc[DateEnd < fastPOSIXct(paste0(2000+yr-1, "/03/01")) |
+        DateEnd >= fastPOSIXct(paste0(2000+yr, "/03/01")),
+          DateEnd20yr := fastPOSIXct(paste0(2000+yr,"/02/28"))]
   #### IncomeMonth = monthly income, duration is measured as the same taxyear
-  ipyrc[, DurationMonth := round(as.numeric((DateEnd-DateStart)/30.5), 3)]
-  ipyrc[, DurMonthMarch := round(as.numeric((DateEnd-DateStart20yr)/30.5), 3)]
+  #### Below, R sets unit in seconds if there is a row with DateEnd == DateStart
+  #### ipyrc[, DurationMonth := round(as.numeric((DateEnd-DateStart)/30.5), 3)]
+  #### ipyrc[, DurMonthMarch := round(as.numeric((DateEnd-DateStart20yr)/30.5), 3)]
+  ipyrc[, DurationMonth := round(as.numeric(
+    difftime(DateEnd, DateStart, units = "days")/30.5
+    ), 3)]
+  ipyrc[, DurMonthMarch := round(as.numeric(
+    difftime(DateEnd20yr, DateStart20yr, units = "days")/30.5
+    ), 3)]
+  #### Resetting start and end dates separately can lead to zero duration in some entries.
+  #### Restore DurationMonth for 0 duration provided that DurationMonth is reasonable
+  ipyrc[DurMonthMarch == 0L & DurationMonth > 0L & DurationMonth <= 12L, 
+    DurMonthMarch := DurationMonth]
   #### DurationMonth can be zero if work is only for 1 day
   ipyrc[DateStart == DateEnd, c("DurationMonth", "DurMonthMarch") := round(1/30.5, 3)]
-  lapply(ipyrc[, .(DurationMonth, DurMonthMarch)], 
-    quantile, c(seq(0, 1, .25)[-5], .985, .995, 1), na.rm = T)
-  #### DateStart too old for some rows (typo for previous year or actual starting dates)  
-  #### DurationMonth == DurMonthMarch for these entries
-  #### Threshold is set to 20 because typo for prev Ma 1 will give DurationMonth==24
-  print(ipyrc[DurationMonth > 20, 
-      .(Txrf, DateStart, DateStart20yr, DateEnd, DurationMonth, DurMonthMarch)])
-  ipyrc[DurationMonth > 20, DurationMonth := DurMonthMarch]
-  #### typos (because we corrected for revision reporting for previous years)
-  print(ipyrc[DurMonthMarch > 100, 
-    .(Txrf, DateStart, DateStart20yr, DateEnd, DurationMonth, DurMonthMarch)])
-  ipyrc[, IncomeMonth   := round(a3601_income/DurationMonth, 0)]
+  #### For other DurationMonth anomalies, 
+  ####   set to 12 if DurationMonth > 12 & a3601_income > 100K
+  ####   set to 1 if DurationMonth <= 0 & a3601_income < 1K
+  ipyrc[DurMonthMarch == 0L & DurationMonth > 12L & a3601_income > 100000, DurMonthMarch := 12L]
+  ipyrc[DurMonthMarch == 0L & DurationMonth <= 0L & a3601_income < 1000, DurMonthMarch := 1L]
+  #### IncomeMonth = a3601_income/DurMonthMarch
+  ipyrc[, IncomeMonth   := as.integer(floor(a3601_income/DurMonthMarch))]
+  #### For other DurationMonth anomalies, overwrite IncomeMonth as 0 or NA
+  ipyrc[DurMonthMarch <= 0L & a3601_income == 0, IncomeMonth := 0L]
+  ipyrc[DurMonthMarch <= 0L & a3601_income != 0, IncomeMonth := as.integer(NA)]
+  desfun <- function(x)
+    data.table(t(quantile(x, c(0, .01, seq(.25, .75, .25), .985, .995, 1), 
+    na.rm = T)), mean = round(mean(x, na.rm = T), 3), 
+    NAs = sum(is.na(x)), N = length(x))
+  dsdur1 <- rbindlist(lapply(ipyrc[, .(DurationMonth, DurMonthMarch)], desfun))
+  dsdur2 <- as.matrix(desfun(ipyrc[, IncomeMonth]))
+  dsdur2 <- formatC(dsdur2, format = "f", digits = 0)
+  dsdur <- rbind(dsdur1, dsdur2)
+  print(data.table(var = c("DurationMonth", "DurMonthMarch", "IncomeMonth"), dsdur))
   #### CLAUDE tpo: 2026-07-07 key sorted by place first, so shift(lead)
   ####   within (Txrf, taxyear, UID) was not chronological for workers at
   ####   >1 busmainplc of the same firm; sort by start date within
@@ -231,36 +267,51 @@ for (yr in 8:22) {
   #### setkey(ipyrc, busmainplc_geo, taxrefno, UID, DateStart)
   setkey(ipyrc, Txrf, UID, DateStart)
   #### DateStart2, DateEnd2: Dates for 2nd job in the same firm
-  ipyrc[, DateStart2 := shift(DateStart, n = 1L, type = "lead"), by = .(Txrf, taxyear, UID)]
-  ipyrc[,   DateEnd2 := shift(DateEnd, n = 1L, type = "lead"), by = .(Txrf, taxyear, UID)]
+  #### Claude eff: 2026-11-11
+  ipyrc[, LastInGrp := c(Txrf[-1] != Txrf[-.N] | UID[-1L] != UID[-.N], TRUE)]
+  ipyrc[, c("DateStart2", "DateEnd2") := shift(.(DateStart, DateEnd), n = 1L, type = "lead")]
+  ipyrc[LastInGrp == TRUE, c("DateStart2", "DateEnd2") := NA]
+  ipyrc[, LastInGrp := NULL]
   ipyrc[, c("TDurationMonth", "DJobDurationMonth") := 0]
   #### If job2 after job1 ends: 
-  #### Double work duration: DateEnd  - DateStart2
+  #### Double work duration: DateEnd20yr  - DateStart2
   ####  Total work duration: DateEnd2 - DateStart20yr
   ####  <----job1---->
   ####           <----job2---->
   ####  DateStart20yr < DateStart2
-  ####  DateEnd < DateEnd2
-  ####  DateEnd > DateStart2
-  ipyrc[DateStart20yr < DateStart2 & DateEnd < DateEnd2 & DateEnd > DateStart2, 
-    DJobDurationMonth := round(as.numeric((DateEnd - DateStart2)/30.5), 3)]
+  ####  DateEnd20yr < DateEnd2
+  ####  DateEnd20yr > DateStart2
+  ipyrc[DateStart20yr < DateStart2 & DateEnd20yr < DateEnd2 & DateEnd20yr > DateStart2, 
+    DJobDurationMonth := round(as.numeric(
+      #### (DateEnd - DateStart2)/30.5
+      difftime(DateEnd20yr, DateStart2, units = "days")/30.5
+      ), 3)]
     #### Negative TDurationMonth for 35 entries for 2012 
     #### because their reported DateEnd2 is before 2011/03/01
-  ipyrc[DateStart20yr < DateStart2 & DateEnd < DateEnd2 & DateEnd > DateStart2, 
-    TDurationMonth := round(as.numeric((DateEnd2 - DateStart20yr)/30.5), 3)]
+  ipyrc[DateStart20yr < DateStart2 & DateEnd20yr < DateEnd2 & DateEnd20yr > DateStart2, 
+    TDurationMonth := round(as.numeric((
+      ####  DateEnd2 - DateStart20yr
+      difftime(DateEnd2, DateStart20yr, units = "days")
+      )/30.5), 3)]
   #### If job2 ends before job1 ends: 
   #### Double work duration: DateEnd2 - DateStart2
   ####  Total work duration: DateEnd  - DateStart20yr
   ####  <----------job1---------->
   ####           <----job2---->
   ####  DateStart20yr < DateStart2
-  ####  DateEnd > DateEnd2
+  ####  DateEnd20yr > DateEnd2
   ####     (DateEnd2 - DateStart2   )/30.5 (double work duration)
   ####     (DateEnd  - DateStart20yr)/30.5 (job1+job2 duration)
-  ipyrc[DateStart20yr < DateStart2 & DateEnd > DateEnd2, 
-         DJobDurationMonth := round(as.numeric((DateEnd2 - DateStart2)/30.5), 3)]
-  ipyrc[DateStart20yr < DateStart2 & DateEnd > DateEnd2, 
-         TDurationMonth    := round(as.numeric((DateEnd - DateStart20yr)/30.5), 3)]
+  ipyrc[DateStart20yr < DateStart2 & DateEnd20yr > DateEnd2, 
+    DJobDurationMonth := round(as.numeric((
+      #### DateEnd2 - DateStart2
+      difftime(DateEnd2, DateStart2, units = "days")
+         )/30.5), 3)]
+  ipyrc[DateStart20yr < DateStart2 & DateEnd20yr > DateEnd2, 
+    TDurationMonth    := round(as.numeric((
+      #### DateEnd - DateStart20yr
+      difftime(DateEnd20yr, DateStart20yr, units = "days")
+         )/30.5), 3)]
   #### TDurationMonth = Total duration of jobs
   #### CLAUDE eff: 2026-07-13 selecting the element equal to the max IS the
   ####   max; plain max() is GForce-optimized. Values identical.
@@ -269,26 +320,36 @@ for (yr in 8:22) {
   ipyrc[, TDurationMonth := max(TDurationMonth, na.rm = T),
     by = .(Txrf, taxyear, UID)]
   ipyrc[, DoubleJobRatio   := round((DJobDurationMonth/TDurationMonth)*100, 2)]
-  ipyrc[, DoubleJobRatio   := DoubleJobRatio[!is.na(DoubleJobRatio)][1],by = .(Txrf, taxyear, UID)]
+  #### Claude eff: 2026-11-11
+  f <- ipyrc[!is.na(DoubleJobRatio), .(DJR1 = DoubleJobRatio[1L]), by = .(Txrf, taxyear, UID)]
+  ipyrc[, DoubleJobRatio   := f[ipyrc, on = .(Txrf, taxyear, UID), x.DJR1]]
+  rm(f)
   ipyrc[, NumJobsPerWorker := as.integer(.N), by = .(Txrf, taxyear, UID)]
   #### TIncomeMonth = sum of monthly income across jobs
   ipyrc[, TIncomeMonth     := sum(IncomeMonth, na.rm = T), by = .(Txrf, taxyear, UID)]
   #### check data
-  summary(ipyrc[busmainplc_geo != "" & Txrf != "" & NumJobsPerWorker > 1, 
-    .(busmainplc_geo, Txrf, UID, uid, NumJobsPerWorker, 
-      DateStart, DateEnd,
-      DateStart2, DateEnd2, DurationMonth,DurMonthMarch, 
-      DJobDurationMonth, TDurationMonth, DoubleJobRatio,
-      a3601_income, 
-      kerr_income, IncomeMonth, TIncomeMonth)])
-  print(ipyrc[NumJobsPerWorker > 10, 
+  if (CheckData) {
+    summary(ipyrc[busmainplc_geo != "" & Txrf != "" & NumJobsPerWorker > 1, 
+      .(busmainplc_geo, Txrf, UID, uid, NumJobsPerWorker, 
+        DateStart, DateEnd,
+        DateStart2, DateEnd2, DurationMonth,DurMonthMarch, 
+        DJobDurationMonth, TDurationMonth, DoubleJobRatio,
+        a3601_income, 
+        kerr_income, IncomeMonth, TIncomeMonth)])
+    print(ipyrc[NumJobsPerWorker > 10, 
     .(busmainplc_geo, Txrf, UID, uid, NumJobsPerWorker, 
       DateStart, DateEnd,
       DateStart2, DateEnd2, DurationMonth, 
       DJobDurationMonth, TDurationMonth, DoubleJobRatio,
       a3601_income, IncomeMonth, TIncomeMonth)], topn = 30)
+  }
   ipyrc[busmainplc_geo != "" & Txrf != "", 
     .(busmainplc_geo, taxrefno, DateStart, DateEnd, 
+      as.numeric(totalperiodsworked), periodemployedfrom, periodemployedto,
+      DurationMonth, a3601_income, IncomeMonth)]
+  ipyrc[busmainplc_geo != "" & Txrf != "", 
+    .(busmainplc_geo, taxrefno, DateStart, DateEnd, 
+      totalperiodsworked, periodemployedfrom, periodemployedto,
       DurationMonth, a3601_income, IncomeMonth)]
   #### Find sub MW workers and define fraction affected
   #### Sums (Jobs, NumSubMW, etc.) counts total in two levels
@@ -416,19 +477,27 @@ for (yr in 8:22) {
   aggsummary <- rbindlist(list(aggsummary, ag2), use.names = T, fill = T)
   FAdata[, taxyear := 2000+yr]
   if (yr < 10) yr <- paste0("0", yr)
-  qsave(FAdata, paste0(pathdata, "FA", yr, ".qs"), nthreads = DTThreads)
-  FAD <- rbindlist(list(FAD, FAdata))
+  #### qsave(FAdata, paste0(pathdata, "FA", yr, ".qs"), nthreads = DTThreads)
+  qs_save(FAdata, paste0(pathdata, "FA", yr, ".qs2"), nthreads = DTThreads)
+  if (is.character(yr)) yr <- as.numeric(yr)
+  #### Claude eff: 2026-11-11
+  #### FAD <- rbindlist(list(FAD, FAdata))
+  FADList[[yr]] <- FAdata
   #### CLAUDE mem: rm()/gc() added to free large objects at end-of-life.
   #### Free per-year transients before next irp5[taxyear==] allocation.
   rm(ipyrc, FAdata, ag1, ag2); gc()
 }
-rm(irp5); gc()  #### CLAUDE mem: full IRP5 unused past loop (re-read fresh later)
-qsave(FAD, paste0(pathdata, "FAD.qs"), nthreads = DTThreads)
-qsave(aggsummary, paste0(pathdata, "AggregateSummary.qs"), 
-  nthreads = DTThreads)
+FAD <- rbindlist(FADList)
+qs_save(FAD, paste0(pathdata, "FAD.qs2"), nthreads = DTThreads)
+qs_save(FADList, paste0(pathdata, "FADList.qs2"), nthreads = DTThreads)
+rm(FADList); gc()  #### CLAUDE mem: full IRP5 unused past loop (re-read fresh later)
+#### qsave(FAD, paste0(pathdata, "FAD.qs"), nthreads = DTThreads)
+qs_save(aggsummary, paste0(pathdata, "AggregateSummary.qs2"), nthreads = DTThreads)
+#### qsave(aggsummary, paste0(pathdata, "AggregateSummary.qs"), 
+####   nthreads = DTThreads)
 table(FAD[,taxyear])
-#### 2009     2010     2011     2012     2013     2014     2015     2016     2017     2018     2019     2020     2021     2022 
-####  200625  5289890   535385  4379788  8910574 10078717 10249875 10412189 11013133 11183320 11163246 10901136  9882070  9683715
+#### Number of jobs by taxyear
+
 options(datatable.print.nrows = 200, datatable.print.topn = 20)
 print(round(
   FAD[, .(JobsPerWorker, num = 1:.N), 
@@ -438,8 +507,6 @@ print(round(
     , StdJobsPerWorker  = var(JobsPerWorker, na.rm = T)^(.5)
     , NumberOfObs       = length(JobsPerWorker[!is.na(JobsPerWorker)])
     ), by = taxyear], 4))
-aggsummary <- qread(paste0(pathdata, "AggregateSummary.qs"),
-  nthreads = DTThreads, use_alt_rep = TRUE)
 ```
 
 1. For each taxyear, `FAdata` has 4 indicators of "Fraction Affected":
@@ -463,43 +530,23 @@ aggsummary <- qread(paste0(pathdata, "AggregateSummary.qs"),
    *   `estfa`: fadataUniqueEntries.qs, unique entries by location-taxrefno-taxyear in fadatai (almost same as fadatai except uniqueness is explicitly imposed)
 
 
-```{r create FA panel, eval = F, echo = F}
-#| attr.source = '.r .line-numbers',
-FAD <- NULL
-for (yr in 8:22) {
-  if (yr < 10)  yr <- paste0("0", yr)
-  FAdata <- qread(paste0(pathdata, "FA", yr, ".qs"), 
-    nthreads = DTThreads, use_alt_rep = TRUE)
-  FAdata[, taxyear := 2000+as.numeric(yr)]
-  FAD <- rbindlist(list(FAD, FAdata))
-}
-qsave(FAD, paste0(pathdata, "FAD.qs"), nthreads = DTThreads)
-
-table(FAD[,taxyear])
-#### 2009     2010     2011     2012     2013     2014     2015     2016     2017     2018     2019     2020     2021     2022 
-####  200625  5289890   535385  4379788  8910574 10078717 10249875 10412189 11013133 11183320 11163246 10901136  9882070  9683715
-options(datatable.print.nrows = 200, datatable.print.topn = 20)
-print(round(
-  FAD[, .(JobsPerWorker, num = 1:.N), 
-    by = c(geovars, "taxrefno", "UID", "taxyear")][num == 1L, 
-    .(
-      MeanJobsPerWorker = mean(JobsPerWorker, na.rm = T)
-    , StdJobsPerWorker  = var(JobsPerWorker, na.rm = T)^(.5)
-    , NumberOfObs       = length(JobsPerWorker[!is.na(JobsPerWorker)])
-    ), by = taxyear], 4))
-```
 
 ```{r industry code for ag, eval = F}
 #| attr.source = '.r .line-numbers',
 #### DO NOT RUN THIS TWICE. It has been run and let us keep it that way.
 #### Merge industry code, taking fadata as base
 if (!exists("RunSep")) RunSep <- T
-if (RunSep || length(ls(pattern="^irp5$"))==0)
-  irp5 <- qread(paste0(pathsaveddata, "irp5.qs"), 
+if (RunSep || length(ls(pattern="^irp5$"))==0){
+  if (file.exists(paste0(pathsaveddata, "irp5.qs2")))
+    irp5 <- qs_read(paste0(pathsaveddata, "irp5.qs2"), nthreads = DTThreads) else
+    irp5 <- qread(paste0(pathsaveddata, "irp5.qs"), 
+      nthreads = DTThreads, use_alt_rep = TRUE)
+}
+if (file.exists(paste0(pathsaveddata, "IndustryCodeFromCIT_NoNAs.qs2")))
+  ind <- qs_read(paste0(pathsaveddata, "IndustryCodeFromCIT_NoNAs.qs2"), nthreads = DTThreads) else
+  ind <- qread(paste0(pathdata, "IndustryCodeFromCIT_NoNAs.qs"), 
     nthreads = DTThreads, use_alt_rep = TRUE)
-ind <- qread(paste0(pathdata, "IndustryCodeFromCIT_NoNAs.qs"),
-  nthreads = DTThreads, use_alt_rep = TRUE)
-setkey(irp5, taxrefno); setkey(ind, taxrefno, taxyear)
+setkey(ind, taxrefno, taxyear)
 ind[, n := 1:.N, by = taxrefno]
 inda <- ind[n == 1 & grepl("^Anim|^Plant pro|crops|Logging|forest", imp_mic_sic7_3d), ]
 inda[, n := NULL]
@@ -510,73 +557,103 @@ inda[grepl("Lo|for", imp_mic_sic7_3d), Forest := 1L]
 inda[, grepout("mp_mic", colnames(inda)) := NULL]
 setkey(inda, taxrefno)
 setnames(inda, "taxyear", "FirstYearOnSIC7")
-qsave(inda, paste0(pathdata, "TaxrefnoOfAgri.qs"), nthreads = DTThreads)
+#### qsave(inda, paste0(pathdata, "TaxrefnoOfAgri.qs"), nthreads = DTThreads)
+qs_save(inda, paste0(pathdata, "TaxrefnoOfAgri.qs2"), nthreads = DTThreads)
 ```
 
 ```{r faa and Fadata are first lines of FAD in each year}
 #| attr.source = '.r .line-numbers',
 if (!exists("RunSep")) RunSep <- T
-if (RunSep || length(ls(pattern="^FAD$"))==0)
-  FAD <- qread(paste0(pathdata, "FAD.qs"), 
+if (RunSep || length(ls(pattern="^FAD$"))==0) {
+if (file.exists(paste0(pathsaveddata, "FAD.qs2")))
+  irp5 <- qs_read(paste0(pathsaveddata, "FAD.qs2"), nthreads = DTThreads) else
+  irp5 <- qread(paste0(pathsaveddata, "FAD.qs"), 
     nthreads = DTThreads, use_alt_rep = TRUE)
-FAD[, num := 1:.N, by = .(busprov_geo, busdistmuni_geo, 
+}
+#### Merge industry code, taking FAD as base
+if (file.exists(paste0(pathsaveddata, "IndustryCodeFromCIT_NoNAs.qs2")))
+  ind <- qs_read(paste0(pathsaveddata, "IndustryCodeFromCIT_NoNAs.qs2"), nthreads = DTThreads) else
+  ind <- qread(paste0(pathdata, "IndustryCodeFromCIT_NoNAs.qs"), 
+    nthreads = DTThreads, use_alt_rep = TRUE)
+FADi <- ind[FAD, on = .(taxyear, taxrefno)]
+qs_save(FADi, paste0(pathdata, "FADi.qs2"), nthreads = DTThreads)
+FADia <- FADi[grepl("^Anim|^Plant pro|crops|Logging|forest", imp_mic_sic7_3d), ]
+FADia[, c("Crop", "Animal", "Forest") := 0L]
+FADia[grepl("Plant|cr", imp_mic_sic7_3d), Crop := 1L]
+FADia[grepl("Anim", imp_mic_sic7_3d),   Animal := 1L]
+FADia[grepl("Lo|for", imp_mic_sic7_3d), Forest := 1L]
+FADia[, grepout("mp_mic", colnames(FADia)) := NULL]
+setkey(FADia, taxrefno, taxyear)
+FADia[, SubDiv := "Crop"]
+FADia[Animal == 1L, SubDiv := "Animal"]
+FADia[Forest == 1L, SubDiv := "Forest"]
+FADia[, SubDiv := factor(SubDiv, levels = c("Crop", "Animal", "Forest"))]
+FADia[, .(TotalJobs = sum(Jobs, na.rm = T)), by = .(taxyear, SubDiv)][order(SubDiv, taxyear)]
+posids <- unique(FADia[taxyear < 2014  & FAMP > 0, ..idcolsTx0])
+naids <- FADia[taxyear < 2014, .(AllNA = all(is.na(FAMP))), by = idcolsTx0][AllNA == T]
+FADia[, FApositive := 0L][posids, FApositive := 1L, on = idcolsTx0]
+FADia[, Sample := "Unexposed"]
+FADia[FApositive == 1L, Sample := "Exposed"]
+FADia[naids, Sample := "ZeroJobs", on = idcolsTx0]
+FADia[, Sample := factor(Sample, levels = c("Exposed", "Unexposed", "ZeroJobs"))]
+FADia[, `:=` (
+    FirstYear = min(taxyear),
+    num= 1:.N,
+    NumYears  = uniqueN(taxyear)
+  ), by = idcolsTx0]
+#### Number of affected and unaffected by FirstYear observed in data
+addmargins(table(FADia[num == 1L, .(FirstYear, Sample)]))
+####          Sample
+
+qs_save(FADia, paste0(pathdata, "FAOfAgri.qs2"), nthreads = DTThreads)
+
+FADi[, num := 1:.N, by = .(busprov_geo, busdistmuni_geo, 
   buslocmuni_geo, busmainplc_geo, taxrefno, taxyear)]
-Fadata <- FAD[num == 1L, ]
+Fadata <- FADi[num == 1L, ]
 table(Fadata[, taxyear])
-####  2008   2009   2010   2011   2012   2013   2014   2015   2016   2017   2018   2019   2020   2021   2022 
-#### 23791  15641 168258  15521 243798 283160 299154 311918 323084 331015 341569 352993 364654 329671 309533 
-qsave(Fadata, paste0(pathdata, "FAFirstRow.qs"), nthreads = DTThreads)
-Fadata <- qread(paste0(pathdata, "FAFirstRow.qs"), 
-  nthreads = DTThreads, use_alt_rep = TRUE)
+#### Number of establishments by taxyear
+
+qs_save(Fadata, paste0(pathdata, "FADiFirstRow.qs2"), nthreads = DTThreads)
 #### Drop date errors (Negative and over duration)
 fadata <- Fadata[0 <= DurMonthMarch & DurMonthMarch <= 12, ]
-nrow(Fadata); nrow(fadata) # reduced 1.2M rows...
-qsave(fadata, 
-  paste0(pathdata, "FAFirstRowWithoutNegativeDurations.qs"), 
+nrow(Fadata); nrow(fadata) # 5555350 ==> 4901700, reduced 650K rows...
+qs_save(fadata, 
+  paste0(pathdata, "FADiFirstRowWithoutNegativeDurations.qs2"), 
   nthreads = DTThreads)
-#### Merge industry code, taking fadata as base
-inda <- qread(paste0(pathdata, "TaxrefnoOfAgri.qs"),
-  nthreads = DTThreads, use_alt_rep = TRUE)
-fadatai <- inda[fadata, on = "taxrefno"]
-qsave(fadatai, paste0(pathdata, "FAAndJobs.qs"), nthreads = DTThreads)
-fadatain <- fadatai[busmainplc_geo != "", ]
+
+#### FADia <- qs_read(paste0(pathdata, "FAOfAgri.qs2"), nthreads = DTThreads)
+FADia[, num := 1:.N, by = .(busprov_geo, busdistmuni_geo, 
+  buslocmuni_geo, busmainplc_geo, taxrefno, taxyear)]
+FADia1 <- FADia[num == 1L, ]
+fadatain <- FADia1[busmainplc_geo != "", ]
 faa <- fadatain[Crop == 1L | Animal == 1L | Forest == 1L, ]
 setkey(faa, taxrefno)
-faa[, SubDiv := "Crop"]
-faa[Animal == 1L, SubDiv := "Animal"]
-faa[Forest == 1L, SubDiv := "Forest"]
-faa[, SubDiv := factor(SubDiv, levels = c("Crop", "Animal", "Forest"))]
-faa[, .(TotalJobs = sum(Jobs, na.rm = T)), by = .(taxyear, SubDiv)][order(SubDiv, taxyear)]
-faa[, FApositive := 0L]
-faa[taxyear < 2014, FApositive:= as.integer(FA > 0)]
-faa[, FApositive := FApositive[FApositive == 1L][1], by = taxrefno]
-faa[is.na(FApositive), FApositive := 0L]
-faa[, Sample := "Unexposed"]
-faa[FApositive == 1L, Sample := "Exposed"]
-faa[, Sample := factor(Sample)]
 #### faa is almost unique at establishment level
 table(duplicated(faa[, .(taxrefno, taxyear, busmainplc_geo)]))
 #### FALSE  TRUE 
-#### 59627     5 
-qsave(faa, paste0(pathdata, "FAOfAgri.qs"), nthreads = DTThreads)
+#### 68882   124 
+#### Drop worker level variables
+faa[, grepout("uid|UID|Age|Gender|DateBirth|period|36|Dur|Inco|NumJ", colnames(faa)) := NULL]
+qs_save(faa, paste0(pathdata, "faa.qs2"), nthreads = DTThreads)
 #### estfa: establishment level FAs with location, taxrefno, taxyear
-estfa <- unique(fadatai[, 
+estfa <- unique(fadata[, 
   grepout("^bus|^tax[ry]|^Tx|Num|Jo|Emp|FA", colnames(fadatai)), with = F])
-qsave(estfa, paste0(pathdata, "fadataUniqueEntries.qs"), 
+qs_save(estfa, paste0(pathdata, "fadataUniqueEntries.qs2"), 
   nthreads = DTThreads)
 ```
 
 ```{r copy FAD and derived files to saveddata, eval = F}
 FilesToCopy <- paste0(c(
-  "FAD",        # row-bound FAdata over taxyears
-  "FAFirstRow", # Fadata : 1st rows of FAD by location-taxrefno-taxyear
-  "FAAndJobs",  # fadatai: Duration within 1 year of Fadata + industry
-  "FAOfAgri",   # faa    : fadatain[Crop==1L|Animal==1L|Forest==1L, ]
+  "FAD",          # row-bound FAdata over taxyears
+  "FADi",         # FAD + industry code
+  "FADiFirstRow", # Fadata : 1st rows of FAD by location-taxrefno-taxyear
+  "FAOfAgri",     # FADia
+  "faa",          # faa
   "fadataUniqueEntries" ,
                 # estfa  : unique entries by location-taxrefno-taxyear
   "AggregateSummary"
                 # aggsummary : summary stats, busprov_geo, TotalEmployees, TotalSubMWWorkers, AggFA, TotalFirmsWithEmployees, TotalAffectedFirms,      AggFirmFA
-  ), ".qs")
+  ), ".qs2")
 for (ff in FilesToCopy)
   file.copy(
            from = paste0(pathdata,      ff)
@@ -909,9 +986,12 @@ if (exists("inda"))   rm(inda)
 if (exists("faa"))    rm(faa)
 gc()
 if (!exists("RunSep")) RunSep <- T
-if (RunSep || length(ls(pattern="^irp5$"))==0)
-  irp5 <- qread(paste0(pathsaveddata, "irp5.qs"), 
-    nthreads = DTThreads, use_alt_rep = TRUE)
+if (RunSep || length(ls(pattern="^irp5$"))==0) {
+  if (file.exists(paste0(pathsaveddata, "irp5.qs2")))
+    irp5 <- qs_read(paste0(pathsaveddata, "irp5.qs2"), nthreads = DTThreads) else
+    irp5 <- qread(paste0(pathsaveddata, "irp5.qs"), 
+      nthreads = DTThreads, use_alt_rep = TRUE)
+}
 geoLevel <- c("Prv", "Dis", "Loc", "Mai")
 geovars <- grepout("^bus.*geo$", colnames(irp5))
 #### CLAUDE mem: 2026-08-14 throttle DT compute threads for the heavy
@@ -1010,20 +1090,41 @@ for (mm in 1:length(GeoLevel)) {
 #### CLAUDE opt: uniqueN() is data.table-native; avoids length(unique()) overhead;
 ####   returns integer already so as.integer() wrapper dropped. -1L correction
 ####   unchanged: NA counts as 1 distinct value in both uniqueN() and unique().
-irp5[, MainPlNum := uniqueN(Mai)-1L, by = .(Txrf, taxyear)]
-#### irp5[, LocMunNum := as.integer(length(unique(Loc)))-1L, by = .(Txrf, taxyear)]
-#### CLAUDE opt:
-irp5[, LocMunNum := uniqueN(Loc)-1L, by = .(Txrf, taxyear)]
-#### irp5[, DisMunNum := as.integer(length(unique(Dis)))-1L, by = .(Txrf, taxyear)]
-#### CLAUDE opt:
-irp5[, DisMunNum := uniqueN(Dis)-1L, by = .(Txrf, taxyear)]
-#### irp5[, ProvNum   := as.integer(length(unique(Prv)))-1L, by = .(Txrf, taxyear)]
-#### CLAUDE opt:
-irp5[, ProvNum   := uniqueN(Prv)-1L, by = .(Txrf, taxyear)]
-irp5[, MainPlNA := as.integer(all(is.na(Mai))), by = .(Txrf, taxyear)]
-irp5[, LocMunNA := as.integer(all(is.na(Loc))), by = .(Txrf, taxyear)]
-irp5[, DisMunNA := as.integer(all(is.na(Dis))), by = .(Txrf, taxyear)]
-irp5[, ProvNA := as.integer(all(is.na(Prv))), by = .(Txrf, taxyear)]
+#### CLAUDE eff: 2026-11-11 13 grouped := ==> one aggregate + join ####
+#### irp5[, rev(GeoLevel) := uniqueN(Mai)-1L, by = .(Txrf, taxyear)]
+#### #### irp5[, LocMunNum := as.integer(length(unique(Loc)))-1L, by = .(Txrf, taxyear)]
+#### #### CLAUDE opt:
+#### irp5[, LocMunNum := uniqueN(Loc)-1L, by = .(Txrf, taxyear)]
+#### #### irp5[, DisMunNum := as.integer(length(unique(Dis)))-1L, by = .(Txrf, taxyear)]
+#### #### CLAUDE opt:
+#### irp5[, DisMunNum := uniqueN(Dis)-1L, by = .(Txrf, taxyear)]
+#### #### irp5[, ProvNum   := as.integer(length(unique(Prv)))-1L, by = .(Txrf, taxyear)]
+#### #### CLAUDE opt:
+#### irp5[, ProvNum   := uniqueN(Prv)-1L, by = .(Txrf, taxyear)]
+#### irp5[, MainPlNA := as.integer(all(is.na(Mai))), by = .(Txrf, taxyear)]
+#### irp5[, LocMunNA := as.integer(all(is.na(Loc))), by = .(Txrf, taxyear)]
+#### irp5[, DisMunNA := as.integer(all(is.na(Dis))), by = .(Txrf, taxyear)]
+#### irp5[, ProvNA := as.integer(all(is.na(Prv))), by = .(Txrf, taxyear)]
+
+lv <- rev(GeoLevel)
+num <- c("MainPlNum", "LocMunNum", "DisMunNum", "ProvNum")
+nas <- gsub("Num", "NA", num)
+nar <- paste0("NARows", lv)
+agg <- irp5[, c(lapply(.SD, function(x) sum(is.na(x))), .(TotalRowsInTxrf = .N)),
+  by = .(Txrf, taxyear), .SDcols = lv]
+setnames(agg, lv, nar)
+for (k in 1:4) {
+  u <- unique(irp5[, c("Txrf", "taxyear", lv[k]), with = F])[, 
+    .(v = .N - 1L), by = .(Txrf, taxyear)]
+  agg[u, (num[k]) := i.v, on = .(Txrf, taxyear)]
+  set(agg, j = nas[k], value = as.integer(agg[[nar[k]]] == agg$TotalRowsInTxrf))
+}
+for (v in c(nar, "TotalRowsInTxrf")) set(agg, j = v, value = as.integer(agg[[v]]))
+newc <- c(num, nas, nar, "TotalRowsInTxrf")
+irp5[, grp := .GRP, by = .(Txrf, taxyear)]
+for (v in newc) set(irp5, j = v, value = agg[[v]][irp5$grp])
+irp5[, grp := NULL]
+rm(agg, u, lv, num, nas, nar, newc); gc()
 
 irp5[, CommonLocality := "none"]
 irp5[
@@ -1055,11 +1156,14 @@ irp5[
     ProvNA  == 0L, 
   CommonLocality := GeoLevel[1]]
 irp5[, CommonLocality := factor(CommonLocality, levels = c(GeoLevel, "none"))]
-irp5[, NARowsMai := as.integer(sum(is.na(Mai))), by = .(Txrf, taxyear)]
-irp5[, NARowsLoc := as.integer(sum(is.na(Loc))), by = .(Txrf, taxyear)]
-irp5[, NARowsDis := as.integer(sum(is.na(Dis))), by = .(Txrf, taxyear)]
-irp5[, NARowsPrv := as.integer(sum(is.na(Prv))), by = .(Txrf, taxyear)]
+#### irp5[, NARowsMai := as.integer(sum(is.na(Mai))), by = .(Txrf, taxyear)]
+#### irp5[, NARowsLoc := as.integer(sum(is.na(Loc))), by = .(Txrf, taxyear)]
+#### irp5[, NARowsDis := as.integer(sum(is.na(Dis))), by = .(Txrf, taxyear)]
+#### irp5[, NARowsPrv := as.integer(sum(is.na(Prv))), by = .(Txrf, taxyear)]
 irp5[, TotalRowsInTxrf := as.integer(.N), by = .(Txrf, taxyear)]
+#### For some reasons, R returms an error that it cannot save so I delete existing file first
+if (file.exists(paste0(pathdata, "irp5_LocationGranularity.qs"))) 
+  file.remove(paste0(pathdata, "irp5_LocationGranularity.qs"))
 qsave(irp5, paste0(pathdata, "irp5_LocationGranularity.qs"), 
   nthreads = DTThreads)
 
@@ -1164,22 +1268,26 @@ iiP <- !iiM & !iiL & !iiD & irp5[,
 ####   c(geovars, grepout("^Estab|^Ind|income", colnames(irp5P))), with = F]
 #### rm(irp5L, irp5D, irp5P); gc()  #### CLAUDE mem: saved + printed; only irp5M needed onward
 nrow(irp5M <- irp5[iiM, ])
-qsave(irp5M, paste0(pathdata, "irp5M.qs"), nthreads = DTThreads)
+qs_save(irp5M, paste0(pathdata, "irp5M.qs2"), nthreads = DTThreads)
+#### qsave(irp5M, paste0(pathdata, "irp5M.qs"), nthreads = DTThreads)
 nrow(irp5L <- irp5[iiL, ])
 #### 5 rows missing location, 2 branches in same loc muni
 irp5L[Txrf %in% unique(Txrf)[4],
   c(geovars, grepout("^Estab|^Ind|income", colnames(irp5L))), with = F]
-qsave(irp5L, paste0(pathdata, "irp5L.qs"), nthreads = DTThreads); rm(irp5L); gc()
+qs_save(irp5L, paste0(pathdata, "irp5L.qs2"), nthreads = DTThreads); rm(irp5L); gc()
+#### qsave(irp5L, paste0(pathdata, "irp5L.qs"), nthreads = DTThreads); rm(irp5L); gc()
 nrow(irp5D <- irp5[iiD, ])
 #### 1 row missing location, 2 branches in same dist muni
 irp5D[Txrf %in% unique(Txrf)[5],
   c(geovars, grepout("^Estab|^Ind|income", colnames(irp5D))), with = F]
-qsave(irp5D, paste0(pathdata, "irp5D.qs"), nthreads = DTThreads); rm(irp5D); gc()
+qs_save(irp5D, paste0(pathdata, "irp5D.qs2"), nthreads = DTThreads); rm(irp5D); gc()
+#### qsave(irp5D, paste0(pathdata, "irp5D.qs"), nthreads = DTThreads); rm(irp5D); gc()
 nrow(irp5P <- irp5[iiP, ])
 #### 1 row missing location, 3 branches in same prov
 irp5P[Txrf %in% unique(Txrf)[5],
   c(geovars, grepout("^Estab|^Ind|income", colnames(irp5P))), with = F]
-qsave(irp5P, paste0(pathdata, "irp5P.qs"), nthreads = DTThreads); rm(irp5P); gc()
+qs_save(irp5P, paste0(pathdata, "irp5P.qs2"), nthreads = DTThreads); rm(irp5P); gc()
+#### qsave(irp5P, paste0(pathdata, "irp5P.qs"), nthreads = DTThreads); rm(irp5P); gc()
 rm(iiM, iiL, iiD, iiP, irp5); gc()  #### CLAUDE mem: indices + full irp5 dead
 
 #### Missingness in location information
@@ -1201,12 +1309,13 @@ uind <- unique(irp5M$imp_mic_sic7_3d)
 uind <- uind[grepl("^Anim|^Plant pro|crops|Logging|forest", uind)]
 irp5Ma <- irp5M[imp_mic_sic7_3d %in% uind, ]
 rm(uind)
-qsave(irp5Ma, paste0(pathdata, "irp5Ma.qs"), nthreads = DTThreads)
+qs_save(irp5Ma, paste0(pathdata, "irp5Ma.qs2"), nthreads = DTThreads)
+#### qsave(irp5Ma, paste0(pathdata, "irp5Ma.qs"), nthreads = DTThreads)
 setDTthreads(threads = DTThreadsSaved)  #### CLAUDE mem: 2026-08-14 restore threads
 ```
 
 ```{r copy irp5M and derived files to saveddata, eval = F}
-FilesToCopy <- c(paste0("irp5", c("M", "L", "D", "P"), ".qs"), "irp5Ma.qs")
+FilesToCopy <- c(paste0("irp5", c("M", "L", "D", "P"), ".qs2  "), "irp5Ma.qs2")
 for (ff in FilesToCopy)
   file.copy(
            from = paste0(pathdata,      ff)
@@ -1233,15 +1342,19 @@ For Jan 23, 2026, we use `irp5[busmainplc_geo != "", ]`, which is close to `irp5
 #| attr.source = '.r .line-numbers',
 #### code "hhi"
 library(qs)
+library(qs2)
 library(data.table)
 if (exists("irp5L")) rm(irp5L)  #### CLAUDE tpo: condition was inverted
 if (exists("irp5D")) rm(irp5D)
 if (exists("irp5P")) rm(irp5P)
 gc()
 if (!exists("RunSep")) RunSep <- T
-if (RunSep || length(ls(pattern="^irp5M$"))==0)
-  irp5M <- qread(paste0(pathdata, "irp5M.qs"), 
-    nthreads = DTThreads, use_alt_rep = TRUE)
+if (RunSep || length(ls(pattern="^irp5M$"))==0) {
+  if (file.exists(paste0(pathsaveddata, "irp5M.qs2")))
+    irp5M <- qs_read(paste0(pathsaveddata, "irp5M.qs2"), nthreads = DTThreads) else
+    irp5M <- qread(paste0(pathsaveddata, "irp5M.qs"), 
+      nthreads = DTThreads, use_alt_rep = TRUE)
+}
 #### CLAUDE eff: 2026-07-13 secondary index for the 15 per-year subsets
 ####   below; physical row order untouched.
 setindex(irp5M, taxyear)
@@ -1249,10 +1362,12 @@ gc()
 #### irp5 <- qread(paste0(pathsaveddata, "irp5.qs"), nthreads = 13)
 geovars <- grepout("^bus.*geo$", colnames(irp5M))
 GeoLevel <- c("Prv", "Dis", "Loc", "Mai")
-LS <- NULL
+HHICols <- c(geovars, "Txrf", "taxrefno", "Entity", grepout("^NARows", colnames(irp5M)),
+  "payereferenceno", "UID", "dateofbirth", "periodemployedfrom", "kerr_income")
+LSList <- list()
 for (yr in 8:22) {
-  ipyr <- irp5M[taxyear == 2000+yr, ]
-####  ipyr <- irp5[taxyear == 2000+yr, ]
+  ####  ipyr <- irp5[taxyear == 2000+yr, ]
+  ipyr <- irp5M[taxyear == 2000+yr, ..HHICols]
   LShare <- NULL
   for (g in 1:length(GeoLevel)) {
     print(GeoLevel[g])
@@ -1325,11 +1440,14 @@ for (yr in 8:22) {
   LShare[, taxyear := 2000+yr]
   if (yr < 10) yr <- paste0("0", yr)
   qsave(LShare, paste0(pathdata, "ShareHHI", yr, ".qs"), nthreads = DTThreads)
-  LS <- rbindlist(list(LS, LShare))
+  #### LS <- rbindlist(list(LS, LShare))
+  LSList[[length(LSList) + 1]] <- LShare
   rm(ipyr, ipGeo, lshare, LShare); gc()  #### CLAUDE mem:
 }
-qsave(LS, paste0(pathdata, "LShareHHI.qs"), nthreads = DTThreads)
-rm(LS, irp5M); gc()  #### CLAUDE mem: ggplots below re-read ShareHHI from disk
+LS <- rbindlist(LSList)
+qs_save(LS, paste0(pathdata, "LShareHHI.qs2"), nthreads = DTThreads)
+#### qsave(LS, paste0(pathdata, "LShareHHI.qs"), nthreads = DTThreads)
+rm(LSList, LS, irp5M); gc()  #### CLAUDE mem: ggplots below re-read ShareHHI from disk
 #### LShare:  Txrf, Share, ShareNoGov, HHI, HHINoGov, AreaLevel for all entities 
 #### in all area levels (main place/local municipality/district municipality/province)
 #### This will be merged to ipyr data using Txrf
@@ -1370,39 +1488,31 @@ ggsave(
 #### HHI at Dist muni and Loc muni are similar
 ```
 
-```{r create LShare panel, eval = F, echo = F}
-#| attr.source = '.r .line-numbers',
-LS <- NULL
-for (yr in 8:22) {
-  if (yr < 10) yr <- paste0("0", yr)
-  ls <- qread(paste0(pathdata, "ShareHHI", yr, ".qs"), 
-    nthreads = DTThreads, use_alt_rep = TRUE)
-  ls[, taxyear := 2000+as.numeric(yr)]
-  LS <- rbindlist(list(LS, ls))
-}
-qsave(LS, paste0(pathdata, "LShareHHI.qs"), nthreads = DTThreads)
-```
-
-
 ```{r LSa is LS of agri only}
 #| attr.source = '.r .line-numbers',
-inda <- qread(paste0(pathdata, "TaxrefnoOfAgri.qs"),
-  nthreads = DTThreads, use_alt_rep = TRUE)
-LS <- qread(paste0(pathdata, "LShareHHI.qs"), nthreads = DTThreads, use_alt_rep = TRUE)
+if (file.exists(paste0(pathsaveddata, "TaxrefnoOfAgri.qs2")))
+  inda <- qs_read(paste0(pathsaveddata, "TaxrefnoOfAgri.qs2"), nthreads = DTThreads) else
+  inda <- qread(paste0(pathdata, "TaxrefnoOfAgri.qs"), 
+    nthreads = DTThreads, use_alt_rep = TRUE)
+if (file.exists(paste0(pathsaveddata, "LShareHHI.qs2")))
+  LS <- qs_read(paste0(pathsaveddata, "LShareHHI.qs2"), nthreads = DTThreads) else
+  LS <- qread(paste0(pathsaveddata, "LShareHHI.qs"), 
+    nthreads = DTThreads, use_alt_rep = TRUE)
 LSia <- inda[LS, on = "taxrefno"]
 LSa <- LSia[Crop == 1L | Animal == 1L | Forest == 1L, ]
 #### LSa is rows of agri only, but HHI is measured at all industries
-qsave(LSa, paste0(pathdata, "HHIAgriRows.qs"), nthreads = DTThreads)
-LSa <- qread(paste0(pathdata, "HHIAgriRows.qs"), 
-  nthreads = DTThreads, use_alt_rep = TRUE)
+#### qsave(LSa, paste0(pathdata, "HHIAgriRows.qs"), nthreads = DTThreads)
+qs_save(LSa, paste0(pathdata, "HHIAgriRows.qs2"), nthreads = DTThreads)
 table(LSa[grepl("M", AreaLevel), .(Nums = 1:.N, taxyear), 
   by = c("busprov_geo", "busdistmuni_geo", "buslocmuni_geo", 
   "busmainplc_geo", "taxrefno")][Nums == 1L, taxyear])
+#### Number of new agricultural establishments by taxyear
+
 litedown::timing_data() 
 ```
 
 ```{r copy LShareHHI.qs HHIAgriRows.qs to saveddata, eval = F}
-FilesToCopy <- c("LShareHHI.qs", "HHIAgriRows.qs")
+FilesToCopy <- c("LShareHHI.qs2", "HHIAgriRows.qs2")
 for (ff in FilesToCopy)
   file.copy(
            from = paste0(pathdata,      ff)
@@ -1411,50 +1521,6 @@ for (ff in FilesToCopy)
     )
 ```
 
-```{r further checks on shares, eval = F}
-#| attr.source = '.r .line-numbers',
-#### further checks
-LShare <- qread(paste0(pathdata, "ShareHHI12.qs"), 
-  nthreads = DTThreads, use_alt_rep = TRUE)
-LShare[, Nums := .N, by = Txrf]
-tb <- table(LShare[, Nums])
-numtb <- as.numeric(names(tb))
-numtb <- numtb[order(-numtb)]
-numtb[1:(length(numtb)-5)]
-tb
-LShare[Nums %in% numtb[1:10], 
-  .(Txrf, busprov_geo, busmainplc_geo, AreaLevel, 
-    WorkersAtEstab, WorkersAtEstabNoGov, 
-  	WorkersInMarket, WorkersInMarketNoGov, Share, 
-	  HHI)]
-ipyr <- qread(paste0(pathdata, "irp512.qs"), 
-  nthreads = DTThreads, use_alt_rep = TRUE)
-ipyr <- ipyr[grepl("A", natureofperson), ]
-ipyr[, Txrf := taxrefno]
-ipyr[grepl("NULL", taxrefno) | taxrefno == "" | is.na(taxrefno), Txrf := "GovEntity"]
-LShare[Txrf %in% c(ipyr[1:5, Txrf], 
-  "AACAACCBBZ", "AACAACGZCZ", "AACAACZZTZ", "AACAAKCAQZ", 
-  "AACABACJJZ", "AACABCAXTZ", "AACABCBCGZ", "AACABCQTQZ"), #### CLAUDE tpo:
-  .(Txrf, AreaLevel, busprov_geo, busmainplc_geo,
-    irp5_kerr_iweight_b, Newgt.kerr,
-    EachNeEmp, TotalNeEmp, ShareEmp, HHI)]
-print(LShare[TotalNeEmp <= 1000,
-  .(Txrf, AreaLevel, busprov_geo, busmainplc_geo, 
-    irp5_kerr_iweight_b, Newgt.kerr,
-    EachNeEmp, TotalNeEmp, ShareEmp, HHI)], topn = 25)
-summary(LShare[TotalNeEmp <= 1000,
-  .(Txrf, AreaLevel, busprov_geo, busmainplc_geo, 
-    irp5_kerr_iweight_b, Newgt.kerr,
-    EachNeEmp, TotalNeEmp, ShareEmp, HHI)])
-print(LShare[TotalNeEmp <= 1000 & !is.na(Newgt.kerr),
-  .(Txrf, AreaLevel, busprov_geo, busmainplc_geo, 
-    irp5_kerr_iweight_b, Newgt.kerr,
-    EachNeEmp, TotalNeEmp, ShareEmp, HHI)], topn = 25)
-print(LShare[!is.na(Newgt.kerr),
-  .(Txrf, AreaLevel, busprov_geo, busmainplc_geo, 
-    irp5_kerr_iweight_b, Newgt.kerr,
-    EachNeEmp, TotalNeEmp, ShareEmp, HHI)], topn = 25)
-```
 
 # Plot HHI
 

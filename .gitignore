@@ -22,3 +22,4 @@ analysis/draft/test_both_outputs_files/*
 analysis/program/scratch*
 source/**/
 program0/
+.claude/

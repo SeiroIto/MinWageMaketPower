@@ -1,5 +1,5 @@
 ```{r setup, echo = F}
-library(qs); library(data.table); library(ggplot2)
+library(qs); library(qs2); library(data.table); library(ggplot2)
 library(rmarkdown); library(fixest)
 library(knitr); library(tufte)
 library(litedown)
@@ -74,13 +74,109 @@ write.tablev <- function(x, fn, colnamestrue = TRUE, rownamestrue = FALSE,
 nastrings = "", ...) 
   write.table(x, fn, sep = "\t", quote = FALSE, 
         row.names = rownamestrue, col.names = colnamestrue, na = nastrings, ...)
+destat <- function(x, prob = "short", signif = 1, removezero = FALSE)
+#  returns a matrix of descriptive statistics, one row per column of x
+#  prob: "short", "even", "odd", "very short", or a numeric vector of probabilities
+#  signif: digits passed to round() (name kept for backward compatibility)
+#  removezero: if TRUE, zeros are dropped before min/quantiles/max/mean/std
+{
+  presets <- list(
+    "short"      = c(.25, .5, .75),
+    "even"       = c(.2, .4, .5, .6, .8),
+    "odd"        = c(.1, .25, .5, .75, .9),
+    "very short" = .5)
+  if (is.character(prob)) {
+    if (!prob %in% names(presets))
+      stop("prob must be one of: ", paste(names(presets), collapse = ", "),
+           ", or a numeric vector")
+    prob <- presets[[prob]]
+  }
+  if (is.null(dim(x))) x <- data.frame(v1 = x)
+  if (is.null(colnames(x))) colnames(x) <- paste0("v", seq_len(ncol(x)))
+  x <- as.data.frame(x)
+  qlab <- ifelse(prob == .5, "median", paste0(prob * 100, "\\%"))
+  nstat <- length(prob) + 4                  # min, quantiles, max, mean, std
+  one_col <- function(z) {
+    n <- length(z)
+    NAs <- sum(is.na(z))
+    if (is.factor(z) || is.character(z) || inherits(z, c("POSIXt", "Date")))
+      return(c(rep(NA_real_, nstat + 1), NAs, n))
+    z <- as.numeric(z)                       # logical -> 0/1
+    zn <- z[!is.na(z)]
+    if (removezero) zn <- zn[zn != 0]
+    stats <- if (length(zn) == 0) rep(NA_real_, nstat) else
+      round(c(min(zn, na.rm = T), quantile(zn, prob, names = FALSE), 
+              max(zn, na.rm = T), mean(zn, na.rm = T), sd(zn, na.rm = T)), 
+            signif)
+    c(stats, sum(z == 0, na.rm = TRUE), NAs, n)
+  }
+  y <- vapply(x, one_col, numeric(nstat + 3))
+  y <- t(matrix(y, ncol = ncol(x)))           # matrix() keeps 1-column input 2-D
+  dimnames(y) <- list(colnames(x),
+    c("min", qlab, "max", "mean", "std", "0s", "NAs", "n"))
+  y
+}
+clx <- function(fm, dfcw = 1, cluster, returnV = FALSE, dfc2 = FALSE, DFC = FALSE,
+  Estfun = "sandwich", deviation = FALSE, minclusters = 50)
+## Improvements in speed and error handling by claude opus 5.5
+#  1 way clustering robust covariance matrix, following Arai 2010
+#  fm: fitted lm/glm model
+#  cluster: vector of cluster ids, one per observation used by fm
+#  dfcw: degree of freedom adjustment when using deviation data
+#   Note: When using the FE estimator with N obs and M groups,
+#   lm uses dof as N-K, but it should be N-M-K so dfcw = (N-K-M)/(N-K).
+#   In FD estimator, there is no need of dof correction.
+#  dfc2: some suggests this dfc, but not sure if this is correct
+#  DFC: User provided dof
+#  returnV: if TRUE, also returns cluster-robust covariance
+#  Estfun: use estfun provided by "sandwich" package or "seiro" (estfun2)
+#  deviation: TRUE if using deviations data, if FALSE, dfcw is kept as given
+#  minclusters: warn when the number of clusters is below this
+{
+  # estimating function: resid * x (FOC of OLS), one row per observation
+  ef <- switch(Estfun,
+    sandwich = sandwich::estfun(fm),
+    seiro    = estfun2(fm),
+    stop('Estfun must be "sandwich" or "seiro"'))
+  N <- length(cluster)
+  if (N != NROW(ef))
+    stop(sprintf("cluster has %d elements but fm used %d observations (NA rows dropped by lm?)",
+                 N, NROW(ef)))
+  if (anyNA(cluster)) stop("cluster contains NA")
+  M <- length(unique(cluster))
+  if (M < minclusters)
+    warning(sprintf(paste("Too few clusters (%d < %d), p values may be understated,",
+      "use, for example, BRL (Satterthwaite correction)"), M, minclusters),
+      call. = FALSE)
+  K <- fm$rank
+  dfc <- if (DFC) DFC else
+         if (dfc2) (N - K) / (N - M - K) else
+         (M / (M - 1)) * ((N - 1) / (N - K))
+  # There is no element called "df" in lm/glm; kept for backward compatibility.
+  if ("df" %in% names(fm)) dfcw <- fm[["df"]] / (fm[["df"]] - (M - 1)) else
+  if (deviation)           dfcw <- fm$df.residual / (fm$df.residual - (M - 1))
+  u <- rowsum(ef, cluster, reorder = FALSE)  # sum estimating function by cluster
+  V <- dfc * sandwich::sandwich(fm, meat. = crossprod(u) / N) * dfcw
+  est <- lmtest::coeftest(fm, vcov. = V)
+  if (!returnV) return(est)
+  list(est = est, ci = lmtest::coefci(fm, vcov. = V),
+    V = V, dfc = dfc, dfcw = dfcw, reg = fm,
+    clusters.M = M, cluster = cluster, N = length(fm$fitted.values))
+}
 GeoLevel <- c("Prv", "Dis", "Loc", "Mai")
 geovars <- c("busprov_geo", "busdistmuni_geo", 
   "buslocmuni_geo", "busmainplc_geo")
+idcolsTx0 <- c(geovars, "Txrf")
+idcols0 <- c(geovars, "taxrefno")
+idcolsTx <- c("taxyear", idcolsTx0)
+idcols <- c("taxyear", idcols0)
+RunSep <- F
 ```
 ```{r path, echo = F}
 path <- "W:/epguest/seiro_ito/"
+path <- "P:/25-02-076-firm/"
 pathprogram <- paste0(path, "outfiles/")
+pathprogram <- paste0(path, "program/")
 pathdata <- paste0(path, "data/")
 pathsaveddata <- paste0(path, "saveddata/")
 pathresults <- paste0(path, "results/")

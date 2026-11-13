@@ -1,37 +1,14 @@
 ---
 title: "Minimum wage impacts on employment using IRP5 files"
-date: "`r format(Sys.time(), '%Y%m%d %R')`"
+date: "`{r} format(Sys.time(), "%Y %m %d %R")`"
 output: 
   litedown::html_format:
     meta:
-      css: ["MyCSS.css", "@default", "@tabsets", "@copy-button"]
+      css: ["@default", "assets/MyCSSLitedown.css", "@tabsets", "@copy-button"]
       js: ["@sidenotes", "@appendix", "@tabsets", "@copy-button"]
 #### output: html_document
 #### path <- "W:/epguest/seiro_ito/"; litedown::fuse(paste0(pathprogram, "IRP5Impacts.rmd"))
 ---
-```{css, echo=F}
-.SeiroBenign {
-  background-color: #FFEBCD;
-  padding: 0.5em; /*文字まわり（上下左右）の余白*/
-  /* border: 1px solid yellow; */
-  /* font-weight: bold; */
-}
-.SeiroLightGreen {
-  background-color: #D0F0C0; /* Tea green */
-  padding: 0.5em; /*文字まわり（上下左右）の余白*/
-  font-family: Lucida Sans;
-  /* border: 1px solid yellow; */
-  /* font-weight: bold; */
-}
-/* CLAUDE tpo: 2026-07-12 was a '####' line — not CSS; the parser folded it
-   into the selector and silently dropped this whole pre rule (same fix as
-   IRP5HHI.rmd S20-4) */
-/* Default height of a block */
-pre {
-  max-height: 700px;
-  overflow-y: auto;
-}
-```
 
 
 # Setup
@@ -39,66 +16,8 @@ pre {
 ```{r read setup from child file, child='setup.Rmd', message = F, warning = F}
 #### setup.rmd sets eval, echo, time to T
 ```
-```{r read functions from child file, child='destatfactor.Rmd', message = F, warning = F}
-```
 
-```{r setup, eval = F, echo = F}
-library(qs); library(data.table); library(ggplot2)
-library(rmarkdown); library(fixest)
-library(knitr); library(tufte)
-library(litedown)
-litedown::reactor(
-  echo = TRUE,
-  eval = TRUE, 
-  time = TRUE
-)
-options(htmltools.dir.version = FALSE, width = 100)
-ThisTheme <- ggplot2::theme(
-   axis.text.x = element_text(angle = 90, vjust = .5, hjust = .5), 
-   axis.text.y = element_text(size = 12), 
-   axis.title = element_text(size = 10), 
-   strip.text.x = element_text(color = "blue", size = 8, 
-     margin = margin(0, 1.25, 0, 1.25, "cm")), 
-   strip.text.y = element_text(color = "blue", size = 8, 
-     margin = margin(1.5, 0, 1.5, 0, "cm")),
-   panel.spacing.x = unit(c(.1), units = "cm"),
-   panel.spacing.y = unit(.1, units = "cm")
-)
-ThisThemeEnd <- ThisTheme + ggplot2::theme(legend.position="bottom")
-#### invalidate cache when the tufte version changes
-knitr::opts_chunk$set(
-  tidy = FALSE, cache.extra = packageVersion('tufte'), 
-  margin_references = TRUE,
-  #### remove leading hashes in html output
-  comment = "", 
-  echo = T, cache = F, eval = F,
-  class.source = "SeiroBenign", class.output = "SeiroLightGreen"
-  )
-grepout <- function(str, x)
-  # returns element of match (not numbers)
-  x[grep(str, x, perl = T)]
-table0 <- function(x) table(x, useNA = "ifany")
-read.tablev <- function(fn, quotemark = "", headertrue = TRUE, 
-  blskip = TRUE, mat = F, ...) 
-{
-  x <- read.table(fn, sep = "\t", header = headertrue, blank.lines.skip = blskip, 
-        quote = quotemark, na.strings = "", ...)
-  if (is.null(dim(x)) | nrow(x) == 1) 
-  {
-    cn <- names(x)
-    dim(x) <- c(1, length(x))
-    colnames(x) <- cn
-  }
-  if (mat) x <- as.matrix(x)
-  return(x)
-}
-write.tablev <- function(x, fn, colnamestrue = TRUE, rownamestrue = FALSE, 
-nastrings = "", ...) 
-  write.table(x, fn, sep = "\t", quote = FALSE, 
-        row.names = rownamestrue, col.names = colnamestrue, na = nastrings, ...)
-GeoLevel <- c("Prv", "Dis", "Loc", "Mai")
-geovars <- c("busprov_geo", "busdistmuni_geo", 
-  "buslocmuni_geo", "busmainplc_geo")
+```{r read functions from child file, child='assets/destatfactor.Rmd', message = F, warning = F}
 ```
 
 
@@ -112,17 +31,29 @@ We use the TWFE event sudy specification.
 
 ```{r select estimation sample}
 #| attr.source = '.r .line-numbers',
-Lf <- qread(paste0(pathsaveddata, "EstSample_Ag.qs"), 
-  nthreads = DTThreads, use_alt_rep = TRUE)
+if (file.exists(paste0(pathsaveddata, "EstSample_Ag.qs2")))
+  Lf <- qs_read(paste0(pathsaveddata, "EstSample_Ag.qs2"), nthreads = DTThreads) else
+  Lf <- qread(paste0(pathsaveddata, "EstSample_Ag.qs"), 
+    nthreads = DTThreads, use_alt_rep = TRUE)
 #### Complete panel
 #### definition of complete: observed everyear in start year - 2020
-Lf[, c("Num", "DiffTY", "MaxDiffTY") := 
-  .(1:.N, c(0L, diff(taxyear)), max(taxyear)-min(taxyear)+1), 
-  by = EstID]
+####   Num      : sequence
+####   DiffTY   : gaps in reported taxyear (all 0 if no gap)
+####   MaxDiffTY: Difference of end year and start year
+####   GapInTY  : 0/1 indicator of gap
+Lf[, `:=` ( 
+    Num       = 1:.N,
+    DiffTY    = c(0L, diff(taxyear)-1L),
+    MaxDiffTY = max(taxyear)-min(taxyear)+1
+  ), by = EstID]
 Lf[, GapInTY := 0L]
-Lf[EstID %in% EstID[DiffTY > 1 & taxyear <= 2020], GapInTY := 1L]
-print(Lf[Num == 1L, .(num = .N), by = .(GapInTY, taxyear)][
-  order(GapInTY, taxyear), ])
+Lf[EstID %in% EstID[DiffTY > 0L & taxyear <= 2020], GapInTY := 1L]
+gapdat <- Lf[Num == 1L, .(num = .N), by = .(GapInTY, taxyear)][
+  order(GapInTY, taxyear), ]
+gapdatW <- reshape(gapdat, direction = "wide", idvar = "taxyear", 
+  timevar = "GapInTY", v.names = "num")
+setnames(gapdatW, c("taxyear", "no gap", "with gap"))
+print(gapdatW)
 Lf[, num := 1:.N, by = .(EstID, taxyear)]
 print(Lf[num == 1L, ][, 
   .(
@@ -135,8 +66,8 @@ print(Lf[num == 1L, ][,
 ####   not of actual 2012 market HHI. True 2012 threshold from the HHI panel.
 LSMa <- qread(paste0(pathsaveddata, "HHIAgriRowsMainPlaceLevel.qs"),
   nthreads = DTThreads, use_alt_rep = TRUE)
-thr2012 <- median(LSMa[taxyear == 2012, HHI], na.rm = TRUE)
-rm(LSMa); gc()
+thr2012 <- median(unique(LSMa[taxyear == 2012, HHI]), na.rm = TRUE)
+rm(LSMa)
 #### HHI grouping (first year)
 Lf[, HHI0 := HHI[!is.na(HHI)][1], by = EstID]
 #### CLAUDE dea: 2026-07-13 (Session 9 item): HHILevel0 was never used in a
@@ -187,35 +118,34 @@ DESS <- list("2010" = DESS, "2012" = DESS)
 Jbs <- c(2, 10)
 Yrs <- c(2010, 2012)
 for (jj in 1:length(Jbs)) {
-####for (jj in 1) {
+  ####for (jj in 1) {
   if (Jbs[jj] < 10) 
     Jb <- paste0(0, Jbs[jj]) else 
     Jb <- Jbs[jj]
-  LfC <- Lf[
-####  grepl("^B", FirstYear2013) &  #### first year < 2013
+  #### LfC: complete panel portion of Lf
+  LfC <- Lf[ 
               JobsMP0 >= Jbs[jj] &  #### baseline jobs > Jbs[jj]
-               DurMonthMarch > 0 &  #### job duration > 0 month
-                   GapInTY == 0L ,  #### no gap in taxyear for all observed periods
+              GapInTY == 0L ,  #### no gap in taxyear for all observed periods
       c(geovars, "EstID", 
-        grepout("tax|Exist|Job|Dur|Cr|An|Fo|Are|Work|Sha|HHI|nc|Emp|FA|Siz|Sub", 
+        grepout("tax|^Firs|Job|Dur|Cr|An|Fo|Are|Work|Sha|HHI|nc|Emp|FA|Siz|Sub", 
         colnames(Lf))), with = F
-    ]
-  LfCE <- LfC[ExistedBefore2013 == 1L, ]
+  ]
+  LfCE <- LfC[FirstYear < 2013, ]
   LfCEb <- LfCE[grepl("Be", HHILevel), ]
   LfCEa <- LfCE[grepl("Ab", HHILevel), ]
   print(rbind(
-      Lf    = table(Lf[, taxyear])
-    , LfC   = table(LfC[, taxyear])
-    , LfCE  = table(LfCE[, taxyear])
+      Lf    = table(Lf[,    taxyear])
+    , LfC   = table(LfC[,   taxyear])
+    , LfCE  = table(LfCE[,  taxyear])
     , LfCEb = table(LfCEb[, taxyear])
     , LfCEa = table(LfCEa[, taxyear])
   ))
   for (yy in 1:length(Yrs)) {
-####  for (yy in 1) {
+    ####  for (yy in 1) {
     Yr <- Yrs[yy]
-    LfYr    <- Lf[taxyear >= Yr, ]
-    LfCYr   <- LfC[taxyear >= Yr, ]
-    LfCEYr  <- LfCE[taxyear >= Yr, ]
+    LfYr    <- Lf[   taxyear >= Yr, ]
+    LfCYr   <- LfC[  taxyear >= Yr, ]
+    LfCEYr  <- LfCE[ taxyear >= Yr, ]
     LfCEbYr <- LfCEb[taxyear >= Yr, ]
     LfCEaYr <- LfCEa[taxyear >= Yr, ]
     assign(paste0("Lf",    Yr, Jb), LfYr)
@@ -232,7 +162,7 @@ for (jj in 1:length(Jbs)) {
     iich  <- sapply(LfCYr, is.character)
     des1  <- destat(LfCYr[, which(!(iifac|iich)), with = F])
     des2  <- destatfactor(LfCYr, IgnoreIfAbove = 8)
-####des2  <- NULL
+    ####des2  <- NULL
     des1 <- data.table(rn=rownames(des1), des1)
     des2 <- data.table(rn=rownames(des2), des2)
     dess  <- rbind(des1, des2)
@@ -269,8 +199,23 @@ for (jj in 1:length(Jbs)) {
     assign(paste0("Destat", Yr, Jb), kt)
   }
 }
-qsave(DESS, paste0(pathresults, "DESS.qs"))
+qs_save(DESS, paste0(pathresults, "DESS.qs2"))
 Destat201002
+```
+
+Data classification
+
+```
+  LfC     = complete panel, 
+            job cutoff > 2 or 10;     Lf[GapInTY == 0L & JobsMP0 >= Jbs[jj], ]
+  LfCE    = existing firms;           LfC[FirstYear < 2013, ]
+  LfCEb   = Below median HHI area;    LfCE[grepl("Be", HHILevel), ]
+  LfCEa   = Above median HHI area;    LfCE[grepl("Ab", HHILevel), ]
+  LfYr    = Lf data later than Yr;    Lf[taxyear >= Yr, ]
+  LfCYr   = LfC data later than Yr;   LfC[taxyear >= Yr, ]
+  LfCEYr  = LfCE data later than Yr;  LfCE[taxyear >= Yr, ]
+  LfCEbYr = LfCEb data later than Yr; LfCEb[taxyear >= Yr, ]
+  LfCEaYr = LfCEa data later than Yr; LfCEa[taxyear >= Yr, ]
 ```
 
 ```{r LfCEb and LfCEa contents, echo = F}
@@ -278,7 +223,6 @@ LfCEb[order(EstID, taxyear),
   .(rk=EstID, taxyear, y=JobsMP, ry=rJobsMP, dy=dJobsMP, FAMP )][1:30, ]
 LfCEa[order(EstID, taxyear), 
   .(rk=EstID, taxyear, y=JobsMP, ry=rJobsMP, dy=dJobsMP, FAMP )][1:30, ]
-Destat201002
 ```
 
 ```{r show estimation data, echo = F}
@@ -523,6 +467,8 @@ for (Jb in c(2, 10)) {
   if (Jb < 10) Jb <- paste0(0, Jb)
   for (Yr in c(2010, 2012)) {
 #### for (Yr in 2010) {
+    cat("[Number of job per establishment lowerbound:", Jb, "]\n")
+    cat("[Data starting from:", Yr, "]\n")
     LfYr    <- qread(paste0(pathdata, "Lf",    Yr, Jb, ".qs"),
       use_alt_rep = TRUE)
     LfCYr   <- qread(paste0(pathdata, "LfC",   Yr, Jb, ".qs"),
@@ -533,8 +479,6 @@ for (Jb in c(2, 10)) {
       use_alt_rep = TRUE)
     LfCEaYr <- qread(paste0(pathdata, "LfCEa", Yr, Jb, ".qs"),
       use_alt_rep = TRUE)
-
-
     library(fixest)
     #### CLAUDE spl: 2026-07-13 (Session 19 D1): 8 near-identical feols()
     ####   calls folded into one loop over a named list of data subsets --
@@ -556,15 +500,15 @@ for (Jb in c(2, 10)) {
     for (k in seq_along(subsetsYr))
       eslistYr[[k]] <- feols(
         rJobsMP ~ i(taxyear, Pre2013FAMP0, ref = 2012) |
-          taxyear + taxrefno + busmainplc_geo,
+          taxyear + EstID,
         vcov = ~ taxyear + busmainplc_geo,
         data = subsetsYr[[k]])
     rm(subsetsYr)
     library(ggfixest)
     dictvec <- c(
-        "JobsMP"         = "Number of jobs at the establishment"
-      , "FAMP0"          = "Fraction affected in the taxyear 2012"
-      , "taxrefno"       = "Firm ID"
+        "JobsMP"         = "Number of jobs at the establishment (Main Place)"
+      , "FAMP0"          = "Fraction affected in the taxyear 2012 (Main Place)"
+      , "EstID"          = "Establishment ID"
       , "busmainplc_geo" = "Main Place"
     )
     setFixest_dict(dict = dictvec, reset = FALSE)
@@ -582,8 +526,8 @@ for (Jb in c(2, 10)) {
     )
     gFEYr <- ggiplot(eslistYr,
       ref.line = 2012, 
-      main = "Job impacts: Low and high concentration",
-      xlab = "Tax year (March - Februray)",
+      main = "Job impacts: All > complete panel > existed > low and high concentration",
+      xlab = "Tax year (March - February)",
       multi_style = "facet",
       geom_style = "ribbon",
       theme = theme(legend.position = "none")
@@ -593,7 +537,7 @@ for (Jb in c(2, 10)) {
     gFEYrLH <- ggiplot(eslistYr[2:5],
       ref.line = 2012, 
       main = "Job impacts: Low and high concentration",
-      xlab = "Tax year (March - Februray)",
+      xlab = "Tax year (March - February)",
       multi_style = "facet",
       geom_style = "ribbon",
       theme = theme(
@@ -605,7 +549,7 @@ for (Jb in c(2, 10)) {
     gFEYrFAclass <- ggiplot(eslistYr[c(3, 6:8)],
       ref.line = 2012, 
       main = "Job impacts: FA class in pre-2013",
-      xlab = "Tax year (March - Februray)",
+      xlab = "Tax year (March - February)",
       multi_style = "facet",
       geom_style = "ribbon",
       theme = theme(
@@ -614,7 +558,7 @@ for (Jb in c(2, 10)) {
     ) + 
     ThisTheme + 
     scale_x_continuous(limits = c(Yr, 2022), breaks = Yr:2022)
-    #### CLAUDE tpo: dead code — Jb already "02" (character) from paste0(0,Jb) at L500.
+    #### CLAUDE tpo: dead code — Jb already "02" (character) from paste0(0,Jb) at L470.
     #### if (Jb == 2) Jb <- paste0("0", Jb)
     ggsave(
       paste0(pathresults, "Results", Yr, "-2022Job", Jb, ".jpg")
@@ -631,7 +575,7 @@ for (Jb in c(2, 10)) {
       , gFEYrFAclass, width = 8*2, height = 4*2, units = "cm",
       dpi = 300
      )
-    lapply(eslistYr, summary)
+    print(lapply(eslistYr, summary))
     #### drop data from estimated objects
     #### eslistShort <- lapply(eslistYr
     #### scores, residuals, fitted.values, 
@@ -639,11 +583,11 @@ for (Jb in c(2, 10)) {
     assign(paste0("gFE",    Yr, Jb),            gFEYr)
     assign(paste0("gFE",    Yr, Jb, "LH"),      gFEYrLH)
     assign(paste0("gFE",    Yr, Jb, "FAclass"), gFEYrFAclass)
-    qsave(estdf, 
-      paste0(pathresults, "est", Yr, Jb, ".qs"))
+    qs_save(estdf, 
+      paste0(pathresults, "est", Yr, Jb, ".qs2"))
     write.tablev(estltx, 
       paste0(pathresults, "est", Yr, Jb, ".tex"))
-    qsave(eslistYr, paste0(pathresults, "eslist", Yr, Jb, ".qs"))
+    qs_save(eslistYr, paste0(pathresults, "eslist", Yr, Jb, ".qs2"))
   }
 }
 ```
@@ -670,15 +614,18 @@ This results in the sample size reduction from 70888 to 70171 in the 13 year per
 
 
 ```{r select winsorized estimation sample}
-Lf <- qread(paste0(pathsaveddata, "EstSample_Ag.qs"), 
-  nthreads = DTThreads, use_alt_rep = TRUE)
+Lf <- qs_read(paste0(pathsaveddata, "EstSample_Ag.qs2"), 
+  nthreads = DTThreads)
 #### Complete panel
 #### definition of complete: observed everyear in start year - 2020
-Lf[, c("Num", "DiffTY", "MaxDiffTY") := 
-  .(1:.N, c(0L, diff(taxyear)), max(taxyear)-min(taxyear)+1), 
-  by = EstID]
+Lf[, `:=` ( 
+    Num       = 1:.N,
+    DiffTY    = c(0L, diff(taxyear)-1L),
+    MaxDiffTY = max(taxyear)-min(taxyear)+1
+  ), by = EstID]
 Lf[, GapInTY := 0L]
-Lf[EstID %in% EstID[DiffTY > 1 & taxyear <= 2020], GapInTY := 1L]
+Lf[EstID %in% EstID[DiffTY > 0L & taxyear <= 2020], GapInTY := 1L]
+
 print(Lf[Num == 1L, .(num = .N), by = .(GapInTY, taxyear)][
   order(GapInTY, taxyear), ])
 Lf[, num := 1:.N, by = .(EstID, taxyear)]
@@ -719,10 +666,10 @@ Lfw[,
 #### CLAUDE fix: 2026-07-13 same true-2012 threshold as the unwinsorized
 ####   chunk; thr2012 is computed there (this chunk always runs after it).
 if (!exists("thr2012")) {
-  LSMa <- qread(paste0(pathsaveddata, "HHIAgriRowsMainPlaceLevel.qs"),
-    nthreads = DTThreads, use_alt_rep = TRUE)
-  thr2012 <- median(LSMa[taxyear == 2012, HHI], na.rm = TRUE)
-  rm(LSMa); gc()
+  LSMa <- qs_read(paste0(pathsaveddata, "HHIAgriRowsMainPlaceLevel.qs2"),
+    nthreads = DTThreads)
+  thr2012 <- median(unique(LSMa[taxyear == 2012, HHI]), na.rm = TRUE)
+  rm(LSMa)
 }
 #### HHI grouping (first year)
 Lfw[, HHI0 := HHI[!is.na(HHI)][1], by = EstID]
@@ -748,27 +695,25 @@ for (jj in 1:length(Jbs)) {
     Jb <- paste0(0, Jbs[jj]) else 
     Jb <- Jbs[jj]
   LfwC <- Lfw[
-####  grepl("^B", FirstYear2013) &  #### first year < 2013
               JobsMP0 >= Jbs[jj] &  #### baseline jobs > Jbs[jj]
-               DurMonthMarch > 0 &  #### job duration > 0 month
                    GapInTY == 0L ,  #### no gap in taxyear for all observed periods
       c(geovars, "EstID", 
-        grepout("tax|Exist|Job|Dur|Cr|An|Fo|Are|Work|Sha|HHI|nc|Emp|FA|Siz|Sub", 
+        grepout("tax|^Firs|Job|Dur|Cr|An|Fo|Are|Work|Sha|HHI|nc|Emp|FA|Siz|Sub", 
         colnames(Lfw))), with = F
     ]
-  LfwCE <- LfwC[ExistedBefore2013 == 1L, ]
-  LfwCEb <- LfwCE[grepl("Be", HHILevel), ]
-  LfwCEa <- LfwCE[grepl("Ab", HHILevel), ]
+  LfwCE   <- LfwC[ FirstYear < 2013, ]
+  LfwCEb  <- LfwCE[grepl("Be", HHILevel), ]
+  LfwCEa  <- LfwCE[grepl("Ab", HHILevel), ]
   LfwCEmi <- LfwCE[grepl("mic", Pre2013Size), ]
   LfwCEsm <- LfwCE[grepl("sma", Pre2013Size), ]
   LfwCEme <- LfwCE[grepl("med", Pre2013Size), ]
   LfwCEla <- LfwCE[grepl("lar", Pre2013Size), ]
   print(rbind(
-      Lfw    = table(Lfw[, taxyear])
-    , LfwC   = table(LfwC[, taxyear])
-    , LfwCE  = table(LfwCE[, taxyear])
-    , LfwCEb = table(LfwCEb[, taxyear])
-    , LfwCEa = table(LfwCEa[, taxyear])
+      Lfw     = table(Lfw[,     taxyear])
+    , LfwC    = table(LfwC[,    taxyear])
+    , LfwCE   = table(LfwCE[,   taxyear])
+    , LfwCEb  = table(LfwCEb[,  taxyear])
+    , LfwCEa  = table(LfwCEa[,  taxyear])
     , LfwCEmi = table(LfwCEmi[, taxyear])
     , LfwCEsm = table(LfwCEsm[, taxyear])
     , LfwCEme = table(LfwCEme[, taxyear])
@@ -776,16 +721,16 @@ for (jj in 1:length(Jbs)) {
   ))
   for (yy in 1:length(Yrs)) {
     Yr <- Yrs[yy]
-    LfYr     <- Lfw[taxyear >= Yr, ]
-    LfCYr    <- LfwC[taxyear >= Yr, ]
-    LfCEYr   <- LfwCE[taxyear >= Yr, ]
-    LfCEbYr  <- LfwCEb[taxyear >= Yr, ]
-    LfCEaYr  <- LfwCEa[taxyear >= Yr, ]
+    LfYr     <- Lfw[    taxyear >= Yr, ]
+    LfCYr    <- LfwC[   taxyear >= Yr, ]
+    LfCEYr   <- LfwCE[  taxyear >= Yr, ]
+    LfCEbYr  <- LfwCEb[ taxyear >= Yr, ]
+    LfCEaYr  <- LfwCEa[ taxyear >= Yr, ]
     LfCEmiYr <- LfwCEmi[taxyear >= Yr, ]
     LfCEsmYr <- LfwCEsm[taxyear >= Yr, ]
     LfCEmeYr <- LfwCEme[taxyear >= Yr, ]
     LfCElaYr <- LfwCEla[taxyear >= Yr, ]
-    assign(paste0("Lfw",    Yr, Jb), LfYr)
+    assign(paste0("Lfw", Yr, Jb), LfYr)
     qsave(LfYr,     paste0(pathdata, "Lfw",     Yr, Jb, ".qs"))
     qsave(LfCYr,    paste0(pathdata, "LfwC",    Yr, Jb, ".qs"))
     qsave(LfCEYr,   paste0(pathdata, "LfwCE",   Yr, Jb, ".qs"))
@@ -802,7 +747,7 @@ for (jj in 1:length(Jbs)) {
     iich  <- sapply(LfCYr, is.character)
     des1  <- destat(LfCYr[, which(!(iifac|iich)), with = F])
     des2  <- destatfactor(LfCYr, IgnoreIfAbove = 8)
-####des2  <- NULL
+    ####des2  <- NULL
     des1 <- data.table(rn=rownames(des1), des1)
     des2 <- data.table(rn=rownames(des2), des2)
     dess  <- rbind(des1, des2)
@@ -834,8 +779,8 @@ for (jj in 1:length(Jbs)) {
     library(kableExtra)
     ktb <- data.table(dess)
     kt <- kable(ktb, align = 
-     paste0("r", paste0(rep("c", ncol(ktb)-1), collapse = "")), 
-     caption = paste0("Descriptive statistics ", Yr, "-2022, Job0 cutoff", Jb))
+      paste0("r", paste0(rep("c", ncol(ktb)-1), collapse = "")), 
+      caption = paste0("Descriptive statistics ", Yr, "-2022, Job0 cutoff", Jb))
     kt <- column_spec(kt, 1, width = "9cm; min-width:9cm;")
     kt <- column_spec(kt, 2:6, width = "2.0cm; min-width:2.0cm;")
     kt <- kableExtra::footnote(kt, general = "Sample of agricultural establishments.")
@@ -917,7 +862,7 @@ DesTblwBy <- c(
   , destblwby[(13*4+3):length(destblwby)]
 )
 write.tablev(DesTblwBy, paste0(pathresults, "rJobsHHIFAclassByYear_w.tex"))
-qsave(DesDTwBy, paste0(pathresults, "rJobsHHIFAclassByYear_w.qs"))
+qs_save(DesDTwBy, paste0(pathresults, "rJobsHHIFAclassByYear_w.qs2"))
 #### mean plot by FAclass
 cihalf <- function(n, sigma) qt(.975, n-1)*(sigma/n)^(.5)
 lfwdata[, c("MeanJobsMP",
@@ -1114,42 +1059,41 @@ for (Jb in c(2, 10)) {
     ####   (high concentration), CEb = below-median. Originals in git
     ####   history.
     subsetsYrw <- list(
-        "All sample"                               = LfYr                              #  1
-      , "Complete panel"                           = LfCYr                             #  2
-      , "Existed firms, all sample"                = LfCEYr                            #  3
-      , "Existed firms, high concentrated markets" = LfCEaYr                           #  4
-      , "Existed firms, low concentrated markets"  = LfCEbYr                           #  5
-      , "Existed firms, low FA"                    = LfCEYr[grepl("low", FAclass), ]   #  6
-      , "Existed firms, mid FA"                    = LfCEYr[grepl("mid", FAclass), ]   #  7
-      , "Existed firms, high FA"                   = LfCEYr[grepl("hi", FAclass), ]    #  8
-      , "Existed firms, micro size"                = LfCEYr[grepl("mi", Pre2013Size), ]  #  9
-      , "Existed firms, small size"                = LfCEYr[grepl("sm", Pre2013Size), ]  # 10
-      , "Existed firms, medium size"               = LfCEYr[grepl("me", Pre2013Size), ]  # 11
-      , "Existed firms, large size"                = LfCEYr[grepl("la", Pre2013Size), ]  # 12
-      , "Existed firms, high HHI and micro size"   = LfCEaYr[grepl("mi", Pre2013Size), ] # 13
-      , "Existed firms, high HHI and small size"   = LfCEaYr[grepl("sm", Pre2013Size), ] # 14
-      , "Existed firms, high HHI and medium size"  = LfCEaYr[grepl("me", Pre2013Size), ] # 15
-      , "Existed firms, high HHI and large size"   = LfCEaYr[grepl("la", Pre2013Size), ] # 16
-      , "Existed firms, low HHI and micro size"    = LfCEbYr[grepl("mi", Pre2013Size), ] # 17
-      , "Existed firms, low HHI and small size"    = LfCEbYr[grepl("sm", Pre2013Size), ] # 18
-      , "Existed firms, low HHI and medium size"   = LfCEbYr[grepl("me", Pre2013Size), ] # 19
-      , "Existed firms, low HHI and large size"    = LfCEbYr[grepl("la", Pre2013Size), ] # 20
+        "All sample"                               = LfYr                                  #  1
+      , "Complete panel"                           = LfCYr                                 #  2
+      , "Existed firms, all sample"                = LfCEYr                                #  3
+      , "Existed firms, high concentrated markets" = LfCEaYr                               #  4
+      , "Existed firms, low concentrated markets"  = LfCEbYr                               #  5
+      , "Existed firms, low FA"                    = LfCEYr[ grepl("low", FAclass), ]      #  6
+      , "Existed firms, mid FA"                    = LfCEYr[ grepl("mid", FAclass), ]      #  7
+      , "Existed firms, high FA"                   = LfCEYr[ grepl("hi",  FAclass), ]      #  8
+      , "Existed firms, micro size"                = LfCEYr[ grepl("mi",  Pre2013Size), ]  #  9
+      , "Existed firms, small size"                = LfCEYr[ grepl("sm",  Pre2013Size), ]  # 10
+      , "Existed firms, medium size"               = LfCEYr[ grepl("me",  Pre2013Size), ]  # 11
+      , "Existed firms, large size"                = LfCEYr[ grepl("la",  Pre2013Size), ]  # 12
+      , "Existed firms, high HHI and micro size"   = LfCEaYr[grepl("mi",  Pre2013Size), ]  # 13
+      , "Existed firms, high HHI and small size"   = LfCEaYr[grepl("sm",  Pre2013Size), ]  # 14
+      , "Existed firms, high HHI and medium size"  = LfCEaYr[grepl("me",  Pre2013Size), ]  # 15
+      , "Existed firms, high HHI and large size"   = LfCEaYr[grepl("la",  Pre2013Size), ]  # 16
+      , "Existed firms, low HHI and micro size"    = LfCEbYr[grepl("mi",  Pre2013Size), ]  # 17
+      , "Existed firms, low HHI and small size"    = LfCEbYr[grepl("sm",  Pre2013Size), ]  # 18
+      , "Existed firms, low HHI and medium size"   = LfCEbYr[grepl("me",  Pre2013Size), ]  # 19
+      , "Existed firms, low HHI and large size"    = LfCEbYr[grepl("la",  Pre2013Size), ]  # 20
     )
     eslistYrw <- vector("list", length(subsetsYrw))
     names(eslistYrw) <- names(subsetsYrw)
     for (k in seq_along(subsetsYrw))
       eslistYrw[[k]] <- feols(
         rJobsMP ~ i(taxyear, Pre2013FAMP0, ref = 2012) |
-          taxyear + taxrefno + busmainplc_geo,
+          taxyear + EstID,
         vcov = ~ taxyear + busmainplc_geo,
         data = subsetsYrw[[k]])
     rm(subsetsYrw)
     library(ggfixest)
     dictvec <- c(
-        "JobsMP"         = "Number of jobs at the establishment"
-      , "FAMP0"          = "Fraction affected in the taxyear 2012"
-      , "taxrefno"       = "Firm ID"
-      , "busmainplc_geo" = "Main Place"
+        "JobsMP"         = "Number of jobs at the establishment (Main Place)"
+      , "FAMP0"          = "Fraction affected in the taxyear 2012 (Main Place)"
+      , "EstID"          = "Establishment ID"
     )
     setFixest_dict(dict = dictvec, reset = FALSE)
     #### estimation
@@ -1185,7 +1129,7 @@ for (Jb in c(2, 10)) {
       gw <- ggiplot(ests,
         ref.line = 2012, 
         main = paste0("Job impacts: ", TitleSpecs[ii], ", winsorized data"),
-        xlab = "Tax year (March - Februray)",
+        xlab = "Tax year (March - February)",
         multi_style = "facet",
         geom_style = "ribbon",
         theme = theme(
@@ -1204,13 +1148,13 @@ for (Jb in c(2, 10)) {
       )
       assign(paste0("est", names(EstSpecs)[ii], Yr, Jb, "w"), estdfw)
       assign(paste0("g",   names(EstSpecs)[ii], Yr, Jb, "w"), gw)
-      qsave(estdfw, 
-        paste0(pathresults, "est", names(EstSpecs)[ii], Yr, Jb, "w.qs"))
+      qs_save(estdfw, 
+        paste0(pathresults, "est", names(EstSpecs)[ii], Yr, Jb, "w.qs2"))
       write.tablev(estltxw, 
         paste0(pathresults, "est", names(EstSpecs)[ii], Yr, Jb, "w.tex"))
     }
     lapply(eslistYrw, summary)
-    qsave(eslistYrw, paste0(pathresults, "eslist", Yr, Jb, "w.qs"))
+    qs_save(eslistYrw, paste0(pathresults, "eslist", Yr, Jb, "w.qs2"))
 
 ####     estdfw <- etable(eslistYrw[1:8], 
 ####       style.df = style.df(
@@ -1240,7 +1184,7 @@ for (Jb in c(2, 10)) {
 ####     gFEYrw <- ggiplot(eslistYrw[1:8],
 ####       ref.line = 2012, 
 ####       main = "Job impacts: Low and high concentration, winsorized data",
-####       xlab = "Tax year (March - Februray)",
+####       xlab = "Tax year (March - February)",
 ####       multi_style = "facet",
 ####       geom_style = "ribbon",
 ####       theme = theme(
@@ -1252,7 +1196,7 @@ for (Jb in c(2, 10)) {
 ####     gFEYrwLH <- ggiplot(eslistYrw[2:5],
 ####       ref.line = 2012, 
 ####       main = "Job impacts: Low and high concentration, winsorized data",
-####       xlab = "Tax year (March - Februray)",
+####       xlab = "Tax year (March - February)",
 ####       multi_style = "facet",
 ####       geom_style = "ribbon",
 ####       theme = theme(
@@ -1264,7 +1208,7 @@ for (Jb in c(2, 10)) {
 ####     gFEYrwFAclass <- ggiplot(eslistYrw[c(3, 6:8)],
 ####       ref.line = 2012, 
 ####       main = "Job impacts: FA class in pre-2013, winsorized data",
-####       xlab = "Tax year (March - Februray)",
+####       xlab = "Tax year (March - February)",
 ####       multi_style = "facet",
 ####       geom_style = "ribbon",
 ####       theme = theme(
@@ -1276,7 +1220,7 @@ for (Jb in c(2, 10)) {
 ####     gFEYrwSize <- ggiplot(eslistYrw[c(3, 9:12)],
 ####       ref.line = 2012, 
 ####       main = "Job impacts: Size in pre-2013, winsorized data",
-####       xlab = "Tax year (March - Februray)",
+####       xlab = "Tax year (March - February)",
 ####       multi_style = "facet",
 ####       geom_style = "ribbon",
 ####       theme = theme(

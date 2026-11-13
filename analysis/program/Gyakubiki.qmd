@@ -1,0 +1,411 @@
+---
+title: "Gyakubiki: tracing analysis variables to their origin"
+date: last-modified
+format:
+  html:
+    toc: true
+    toc-location: left
+    embed-resources: true
+    code-overflow: wrap
+    css: "C:/seiro/docs/seiro.css"
+    reference-location: margin
+execute:
+  echo: false
+---
+
+Variables used in the final analysis
+
+1. Code definition
+1. A table tracing every input (`by` variables and the variables it is built from) back to the raw data.^[Line numbers refer to the rmd files in `analysis/program/` as of 2026-11-09. ]
+
+# JobsMP, EmploymentMP
+
+::: {.pencil}
+(JobsMP) Number of IRP5 rows (job spells) with positive monthly income in firm × Main Place × year. 
+:::
+::: {.pencil}
+(EmploymentMP) Number of IRP5 uid's (individuals) with positive monthly income in firm × Main Place × year. 
+:::
+
+```{.r filename="IRP5HHI.rmd; chunk: fraction affected for all years" .numberLines startFrom="344"}
+ipyrc[, `:=`(
+    NumSubMWMP  = as.integer(sum(SubMW==1L)),
+    JobsMP      = as.integer(sum(IncomeMonth > 0)),
+    NumSubMWeMP = uniqueN(UID[SubMW==1L]),
+    EmployeesMP = uniqueN(UID[IncomeMonth > 0])
+  ), by = .(Txrf, busprov_geo, busdistmuni_geo,
+    buslocmuni_geo, busmainplc_geo, taxyear)]
+```
+
+
+* Jobs, not people
+    *  `EmployeesMP` counts unique people.
+* MP stands for Main Place 
+    * It is the lowest area unit
+    * A firm with several establishments in one Main Place gets one pooled `JobsMP`
+
+```{r}
+#| label: tbl-jobsmp-trace
+#| tbl-cap: "JobsMP: inputs traced back to the data."
+library(tinytable)
+tr <- data.frame(
+  Variable = c("Txrf", "busprov_geo<br>busdistmuni_geo<br>buslocmuni_geo<br>busmainplc_geo",
+               "(same 4, back-filled)", "taxyear", "IncomeMonth", "DurationMonth", "ipyrc"),
+  Defined = c("IRP5Condense.rmd L223, L228", "IRP5Condense.rmd L105–127 (eval = F, run once)",
+              "IRP5Condense.rmd L935–958", "yearly files", "IRP5HHI.rmd L226",
+              "IRP5HHI.rmd L211–222", "IRP5HHI.rmd L201"),
+  Source = c(
+    "taxrefno; rows with taxrefno containing \"NULL\", empty or NA are pooled into one pseudo-firm \"GovEntity\"",
+    "IRP5_20yy_cleaned_best_geodata.dta, merged on the IRP5 record id; original geo columns renamed OLD… (L125)",
+    "taxyear ≤ 2014 and empty / NA / \"EXCEPTION\": replaced by the (taxrefno, uid) 2015 value if unique (L856–877)",
+    "IRP5_20yy_cleaned.dta (2012: ipyrsClean.qs); constant within each yr loop pass",
+    "round(a3601_income / DurationMonth, 0)",
+    "(DateEnd − DateStart) / 30.5; same-day jobs = 1/30.5; > 20 months replaced by the March-1-based duration",
+    "irp5[taxyear == 2000 + yr, ..RawCols], irp5 read from irp5.qs (L161)")
+)
+names(tr) <- c("Variable", "Defined at", "Data it comes from")
+tab <- tt(tr, width = c(0.22, 0.24, 0.42), theme = "striped")
+tab <- format_tt(tab, linebreak = "<br>")
+tab <- style_tt(tab, i = seq_len(nrow(tr)), j = 1:3, align = "l")
+tab <- style_tt(tab, i = 0, background = "#e8f0fb", align = "c")
+tab
+```
+
+Txrf versus taxrefno:
+
+```{.r filename="IRP5Condense.rmd; chunk: create long format of irp5" .numberLines lines="223,227-228"}
+irp5pnl[, Txrf := taxrefno]
+iiGov <- irp5pnl[, grepl("NULL", taxrefno, fixed = TRUE) | taxrefno == "" | is.na(taxrefno)]
+irp5pnl[iiGov, Txrf := "GovEntity"]
+```
+
+Object chain (`IRP5Condense.rmd` unless noted):
+
+```{r}
+#| label: tbl-jobsmp-chain
+#| tbl-cap: "JobsMP: object chain from the yearly files to ipyrc."
+ch <- data.frame(
+  Line = c("105–127", "205", "413", "559", "844", "1086", "1325", "1329; copied 1394",
+           "IRP5HHI.rmd 201"),
+  Object = c("irp5yy.qs", "irp5pnl", "irp5i", "irp5gi", "irp5gir", "irp5Clean", "irp5", "irp5.qs", "ipyrc"),
+  Step = c("yearly .dta + best geodata, saved once",
+           "rbind of yearly files; Txrf defined (L223, L228)",
+           "+ industry code (first year on SIC7)",
+           "+ GeoLF (IRP5_Geo.dta) on geo vars, irp5it3aid, taxrefno; geo vars unchanged",
+           "revision rows dropped (DropThisForRev); geo back-filled from 2015 (L935–958)",
+           "dropthese (taxrefno, uid) pairs removed",
+           "+ ObPattern on geo vars, EstabIDTx, EUIndID",
+           "saved to pathdata, then manually copied to pathsaveddata",
+           "one tax year of irp5, RawCols only")
+)
+tab <- tt(ch, width = c(0.2, 0.14, 0.52), theme = "striped")
+tab <- style_tt(tab, i = seq_len(nrow(ch)), j = 1:3, align = "l")
+tab <- style_tt(tab, i = 0, background = "#e8f0fb", align = "c")
+tab
+```
+
+* `Revision rows`: IRP5 form contains revised submissions. The older original forms are dropped.
+* `dropthese` rows: IDs with repeated alphabets like AAAAAAAAA
+* `IRP5_Geo.dta` adds `Bus_adr_Geo_Munic` and `FillInLocMuni` as separate columns; it does not overwrite `buslocmuni_geo` (the only `buslocmuni_geo :=` in Condense is the 2015 back-fill at L951).
+
+# IncomeMonth
+
+::: {.pencil}
+Monthly basic salary of one IRP5 row (job spell): annual basic salary divided by the months worked in the tax year.
+:::
+
+```{.r filename="IRP5HHI.rmd; chunk: fraction affected for all years" .numberLines lines="205,208-209,211-212,214,222,226"}
+ipyrc[, DateStart20yr := DateStart]
+ipyrc[DateStart < fastPOSIXct(paste0(2000+yr-1, "/03/01")),
+        DateStart20yr := fastPOSIXct(paste0(2000+yr-1,"/03/01"))]
+ipyrc[, DurationMonth := round(as.numeric((DateEnd-DateStart)/30.5), 3)]
+ipyrc[, DurMonthMarch := round(as.numeric((DateEnd-DateStart20yr)/30.5), 3)]
+ipyrc[DateStart == DateEnd, c("DurationMonth", "DurMonthMarch") := round(1/30.5, 3)]
+ipyrc[DurationMonth > 20, DurationMonth := DurMonthMarch]
+ipyrc[, IncomeMonth   := round(a3601_income/DurationMonth, 0)]
+```
+
+* Per job, not per person
+    * `TIncomeMonth` (line 275) sums `IncomeMonth` over a person's jobs in the same firm; it is not used for `SubMW`.
+* `DurationMonth` counts from `DateStart`, not from March 1
+    * Only rows with `DurationMonth > 20` switch to the March-1-based `DurMonthMarch`.
+
+```{r}
+#| label: tbl-incomemonth-trace
+#| tbl-cap: "IncomeMonth: inputs traced back to the data."
+im <- data.frame(
+  Variable = c("a3601_income", "DateStart<br>DateEnd", "DurationMonth", "ipyrc"),
+  Defined = c("IRP5Condense.rmd 157", "IRP5Condense.rmd 237–238", "IRP5HHI.rmd 211–222",
+              "IRP5HHI.rmd 201"),
+  Source = c("IRP5_20yy_cleaned.dta; basic salary (comment at 156)",
+             "fastPOSIXct(periodemployedfrom), fastPOSIXct(periodemployedto)",
+             "(DateEnd − DateStart) / 30.5; same-day jobs = 1/30.5; > 20 months replaced by the March-1-based duration",
+             "irp5[taxyear == 2000 + yr, ..RawCols], irp5 read from irp5.qs (161)")
+)
+names(im) <- c("Variable", "Defined at", "Data it comes from")
+tab <- tt(im, width = c(0.22, 0.24, 0.42), theme = "striped")
+tab <- format_tt(tab, linebreak = "<br>")
+tab <- style_tt(tab, i = seq_len(nrow(im)), j = 1:3, align = "l")
+tab <- style_tt(tab, i = 0, background = "#e8f0fb", align = "c")
+tab
+```
+
+## Issues
+
+1. Time unit of `DateEnd - DateStart` (`IRP5HHI.rmd` 211–212)
+    * R picks the unit of a date-time difference from the smallest gap in the whole column.
+    * One same-day row (`DateStart == DateEnd`) in a tax year turns every row of that year into seconds:
+
+      ```
+      with a same-day row : secs | 31449600 47088000 0
+      no same-day row     : days | 364 545
+      ```
+
+    * Then `DurationMonth` ≈ 1,000,000, `IncomeMonth` rounds to 0, and `SubMW` and `JobsMP` become 0.
+    * Status: not checked on the real data. Line 213's comment says one-day jobs exist.
+    * Fix if confirmed: `difftime(DateEnd, DateStart, units = "days")`.
+2. Spells that start before March 1 (`IRP5HHI.rmd` 211, 222)
+    * `DurationMonth` counts from `DateStart`; only spells longer than 20 months switch to the tax-year duration `DurMonthMarch`.
+    * `DateStart` can lie years before the tax year (`IRP5Condense.rmd` 766–768).
+    * Example, tax year 2012, `a3601_income` = 30000, `DateStart` 2010-09-01, `DateEnd` 2012-02-28:
+
+      ```
+      DurationMonth = 545 / 30.5 = 17.869
+        =>  IncomeMonth = 1679  (< 2274, SubMW = 1)
+      DurMonthMarch = 364 / 30.5 = 11.934
+        =>  IncomeMonth = 2514  (≥ 2274, SubMW = 0)
+      ```
+
+    * Status: not checked on the real data.
+3. No seasonal / permanent distinction (`IRP5HHI.rmd` 182–188, 211–226)
+    * `IncomeMonth` divides by date-based months; the IRP5 fields `totalperiodsworked` and
+      `totalperiodsinyearofassessment` are kept in `IRP5Condense.rmd` 155 but dropped from `RawCols`.
+    * Marlies's Stata code (`ReadCITIRP5Data.rmd` 374–420, not run) uses them:
+      `frac_annual = totpwork / totpy_annual`, `monthly_earnings = (a3601_income / frac) / 12`,
+      `seasonal_tag` = months worked ≤ 6.
+    * Status: the two monthly incomes have not been compared on the real data.
+
+Both are counted per tax year by `.claude/.scratch/check_duration_start.R` (columns `unit_now`, `same_day`, `early`, `SubMW_days`, `SubMW_ty`); it needs `irp5.qs` on the `W:` drive.
+
+### Marlies's Stata code
+
+* `monthly_earnings` = (a3601_income/frac_annual)/12
+* `totalperiodsinyearofassessment`: pay periods in the tax year (12 if paid monthly, 52 if weekly)
+* `totalperiodsworked`: pay periods worked, in the same unit
+* `months_worked` = year-month of `periodemployedto` − year-month of `periodemployedfrom`
+* `frac_annual` = `totalperiodsworked`/`totalperiodsinyearofassessment`, with the denominator doubled if it is 26
+
+```{.stata filename="ReadCITIRP5Data.rmd; section: Defining various types of labour" .numberLines startFrom="375"}
+*Code from Marlies
+gen totalperiodsinyearofassessment1 = subinstr(totalperiodsinyearofassessment, ".", " ", .)
+cap drop totpy
+destring totalperiodsinyearofassessment1 , gen(totpy) force
+gen totalperiodsworked1 = subinstr(totalperiodsworked, ".", " ", .)
+cap drop totpwork
+destring totalperiodsworked1, gen(totpwork) force
+
+replace totpy=abs(totpy)
+replace totpwork=abs(totpwork)
+
+*MK : get number of months worked using period employed to and period employed from
+cap drop employed_from_mnv
+gen employed_from_mn = substr(periodemployedfrom,1,7 )
+cap drop emp_from
+gen emp_from = monthly(employed_from_mn,"YM")
+format emp_from %tm
+
+cap drop employed_to_mn
+gen employed_to_mn = substr(periodemployedto, 1, 7)
+cap drop emp_to
+gen emp_to = monthly(employed_to_mn,"YM")
+
+*get months worked
+gen months_worked = emp_to - emp_from
+
+*Seasonal
+gen seasonal_tag = 1 if months_worked <=6
+
+*Non_seasonal
+gen non_seasonal_tag = 1 if months_worked > 6
+gen totpy_annual=totpy
+replace totpy_annual=totpy*2 if totpy==26
+gen frac_annual= totpwork/totpy_annual
+
+* create monthly earnings
+gen monthly_earnings=(a3601_income/frac)/12
+
+*High-wage and low wage workers
+bys id_new: egen max_inc = max(monthly_earnings)
+
+*low-wage
+gen low_wage_tag = 1 if max_inc <5400
+
+*high-wage
+gen high_wage_tag = 1 if max_inc >=5400
+```
+
+```{r}
+#| label: tbl-marlies-steps
+#| tbl-cap: "What Marlies's Stata code does, by line (ReadCITIRP5Data.rmd)."
+ms <- data.frame(
+  Lines = c("376–381", "383–384", "386–396", "398–399", "401–405", "406–408",
+            "410–411", "413–414", "416–420"),
+  Does = c(
+    "Reads totalperiodsinyearofassessment and totalperiodsworked as numbers totpy, totpwork; \".\" is first turned into \" \", so with force a value like \"12.00\" becomes missing (part C reads it as 12)",
+    "Makes totpy and totpwork positive",
+    "emp_from, emp_to = year-month (first 7 characters) of periodemployedfrom, periodemployedto; line 387 drops employed_from_mnv, a name never created",
+    "months_worked = emp_to − emp_from in whole months; a spell inside one month gives 0",
+    "seasonal_tag = 1 if months_worked ≤ 6, non_seasonal_tag = 1 if > 6; otherwise missing, not 0. Stata treats missing as larger than any number, so a missing months_worked gets non_seasonal_tag = 1",
+    "totpy_annual = totpy, doubled when totpy = 26; frac_annual = totpwork / totpy_annual, the share of the year worked",
+    "monthly_earnings = a3601_income / frac / 12 (frac is Stata's abbreviation of frac_annual)",
+    "max_inc = a person's (id_new) highest monthly_earnings",
+    "low_wage_tag = 1 if max_inc < 5400, high_wage_tag = 1 if ≥ 5400 (a missing max_inc also gets high_wage_tag = 1)")
+)
+names(ms) <- c("Lines", "What it does")
+tab <- tt(ms, width = c(0.15, 0.71), theme = "striped")
+tab <- style_tt(tab, i = seq_len(nrow(ms)), j = 1, align = "c")
+tab <- style_tt(tab, i = seq_len(nrow(ms)), j = 2, align = "l")
+tab <- style_tt(tab, i = 0, background = "#e8f0fb", align = "c")
+tab
+```
+
+### Comparison table (part C of the check script)
+
+```{r}
+#| label: tbl-partc-simulated
+#| tbl-cap: "Part C output on 6 made-up rows, tax year 2012 (not real data; the real table needs the server run). IM = IncomeMonth, ME = Marlies's monthly_earnings."
+pc <- data.frame(
+  Column = c("taxyear", "rows", "comparable", "frac_NA", "seasonal", "med_ratio_IM_ME",
+             "SubMW_IM", "SubMW_ME", "disagree", "disagree_seasonal"),
+  Meaning = c("tax year", "IRP5 rows in the tax year",
+              "rows where IM and ME are both positive and finite",
+              "rows where frac_annual cannot be computed",
+              "spells with months_worked ≤ 6 (Stata line 402)",
+              "median of IM / ME",
+              "jobs with IM between 0 and 2274",
+              "jobs with ME between 0 and 2274",
+              "jobs below 2274 under one definition but not the other",
+              "disagree rows that are seasonal"),
+  Value = c("2012", "6", "6", "0", "2", "1.001", "4", "3", "1", "0")
+)
+tab <- tt(pc, width = c(0.27, 0.47, 0.1), theme = "striped")
+tab <- style_tt(tab, i = seq_len(nrow(pc)), j = 1:2, align = "l")
+tab <- style_tt(tab, i = seq_len(nrow(pc)), j = 3, align = "r")
+tab <- style_tt(tab, i = 0, background = "#e8f0fb", align = "c")
+tab
+```
+
+# SubMW
+
+::: {.pencil}
+1 if an IRP5 row (job spell) has positive monthly income below 2274, the minimum wage line; 0 otherwise.
+:::
+
+```{.r filename="IRP5HHI.rmd; chunk: fraction affected for all years" .numberLines startFrom="307"}
+ipyrc[, PropToMW  := round(IncomeMonth/2274, 6)]
+ipyrc[, SubMW     := as.integer(PropToMW < 1 & IncomeMonth > 0)]
+```
+
+* Per job, not per person
+    * A worker with two low-paid jobs gives two `SubMW == 1` rows.
+    * `NumSubMWe` / `NumSubMWeMP` count unique people instead.
+* 2274 is typed into the code, the same for every tax year 2008–2022.
+
+```{r}
+#| label: tbl-submw-trace
+#| tbl-cap: "SubMW: inputs traced back to the data."
+sm <- data.frame(
+  Variable = c("PropToMW", "IncomeMonth", "2274"),
+  Defined = c("IRP5HHI.rmd 307", "IRP5HHI.rmd 226", "IRP5HHI.rmd 307"),
+  Source = c("IncomeMonth / 2274, rounded to 6 digits",
+             "see IncomeMonth above",
+             "constant; also in CITIRP5BranchLevel.rmd 1171")
+)
+names(sm) <- c("Variable", "Defined at", "Data it comes from")
+tab <- tt(sm, width = c(0.22, 0.24, 0.42), theme = "striped")
+tab <- style_tt(tab, i = seq_len(nrow(sm)), j = 1:3, align = "l")
+tab <- style_tt(tab, i = 0, background = "#e8f0fb", align = "c")
+tab
+```
+
+# DateStart, DateEnd
+
+::: {.pencil}
+First and last day of an IRP5 job spell, as reported on the form (`periodemployedfrom`, `periodemployedto`).
+:::
+
+```{.r filename="IRP5Condense.rmd; chunk: create long format of irp5" .numberLines startFrom="237"}
+irp5pnl[, DateStart := fastPOSIXct(periodemployedfrom, NULL, 3L)]
+irp5pnl[, DateEnd   := fastPOSIXct(periodemployedto,   NULL, 3L)]
+```
+
+* Date-time (POSIXct), not a date
+    * `DateEnd - DateStart` picks its unit automatically: seconds whenever any gap is under a minute, so `DurationMonth` is in seconds / 30.5 in every tax year.
+    * It carries no time zone, so `as.IDate()` without `tz = "UTC"` shifts dates by the computer's local time zone.
+    * Open fix (standing issue): `as.IDate(fastDate(periodemployedfrom))`; same speed, gives a plain date.
+* `Adding08Data.R` 98–99, `ReadCITIRP5Data.rmd` 1484–1485 and `CITIRP5BranchLevel.rmd` 1112–1113 use `as.IDate()`, so dates there are plain dates.
+
+```{r}
+#| label: tbl-dates-trace
+#| tbl-cap: "DateStart, DateEnd: inputs traced back to the data."
+dt <- data.frame(
+  Variable = c("periodemployedfrom<br>periodemployedto", "irp5YY.qs", "irp5pnl", "ipyrc"),
+  Defined = c("IRP5Condense.rmd 131, 148", "IRP5Condense.rmd 162", "IRP5Condense.rmd 203–214, 237–238",
+              "IRP5HHI.rmd 186, 201"),
+  Source = c("IRP5_20yy_cleaned.dta (via irpbYY.qs), text strings",
+             "yearly file; 2012 is ipyrsClean.qs instead (CITIRP5BranchLevel.rmd 553)",
+             "rbind of yearly files; strings parsed to POSIXct",
+             "irp5[taxyear == 2000 + yr, ..RawCols]; DateStart, DateEnd in RawCols")
+)
+names(dt) <- c("Variable", "Defined at", "Data it comes from")
+tab <- tt(dt, width = c(0.32, 0.28, 0.35), theme = "striped")
+tab <- format_tt(tab, linebreak = "<br>")
+tab <- style_tt(tab, i = seq_len(nrow(dt)), j = 1:3, align = "l")
+tab <- style_tt(tab, i = 0, background = "#e8f0fb", align = "c")
+tab
+```
+
+# Txrf
+
+::: {.pencil}
+Firm identifier used for market shares: `taxrefno`, with every row whose `taxrefno` contains "NULL", is empty or is NA pooled into one pseudo-firm "GovEntity".
+:::
+
+* Code: see "Txrf versus taxrefno" under JobsMP (`IRP5Condense.rmd` 223, 227–228).
+* `Entity` is "gov" for the same rows, "private" otherwise (229–230).
+* Yearly files drop empty `taxrefno` before the panel is built (`IRP5Condense.rmd` 136), so "GovEntity" there comes from "NULL" rows; 2012 (`ipyrsClean.qs`) skips that line.
+* `Txrf` is not a join key in `LSMa2[faa, ...]` (`IRP5MergeData.rmd` 235): `faa` rows with no HHI match get `Txrf = NA` (5,559 rows on the server), which look like duplicates on (geovars, Txrf, taxyear). Use `taxrefno` after that join.
+
+# UID
+
+::: {.pencil}
+Worker identifier on the IRP5 form. `uid` is the same ID with trailing spaces removed.
+:::
+
+```{.r filename="IRP5Condense.rmd; chunk: correcting information of IRP panel" .numberLines startFrom="380"}
+irp5pnl[ is.na(uid) & !is.na(UID), uid := UID]
+irp5pnl[!is.na(uid) &  is.na(UID), UID := uid]
+```
+
+* Yearly files carry `UID` (`IRP5Condense.rmd` 151); 2012 (`ipyrsClean.qs`) carries `uid = gsub(" +$", "", UID)` (`CITIRP5BranchLevel.rmd` 437, 453).
+    * Before lines 380–381: 4,409,392 rows had only `uid`, 199,028,655 only `UID` (comment at 373–379).
+    * Lines 380–381 copy one into the other, so outside 2012 `uid` keeps any trailing spaces of `UID` (unverified on data whether any exist).
+* `dropthese` removes (taxrefno, `uid`) pairs with repeated letters such as AAAAAAAAAA (1086).
+* IRP5HHI counts people with `UID` (`uniqueN(UID[...])`, 344–350) and groups a person's jobs by (Txrf, taxyear, `UID`) (232–275).
+
+```{=html}
+<script>
+// Editor-style line numbers for non-contiguous source lines:
+// a code block with lines="223,227-228" numbers its lines 223, 227, 228.
+document.querySelectorAll("[data-lines]").forEach(function (blk) {
+  var n = [];
+  blk.getAttribute("data-lines").split(",").forEach(function (p) {
+    var r = p.split("-").map(Number);
+    for (var k = r[0]; k <= (r[1] || r[0]); k++) n.push(k);
+  });
+  blk.querySelectorAll("code > span[id]").forEach(function (s, i) {
+    if (i < n.length) s.style.counterSet = "source-line " + n[i];
+  });
+});
+</script>
+```
